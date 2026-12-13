@@ -74,10 +74,12 @@ in
           # Fake battery files that show up after the service starts, as a slow driver does.
           testhost.succeed("mount -t tmpfs none /sys/class/power_supply")
           testhost.succeed("systemctl restart ray-battery-limit")
-          testhost.sleep(3)
+          run = testhost.succeed("systemctl show -P InvocationID ray-battery-limit").strip()
+          testhost.wait_until_succeeds(f"journalctl _SYSTEMD_INVOCATION_ID={run} | grep -q 'waiting for BAT0'", timeout=30)
           testhost.succeed("mkdir /sys/class/power_supply/BAT0")
           testhost.succeed("echo 90 > /sys/class/power_supply/BAT0/charge_control_start_threshold")
-          testhost.succeed("echo 95 > /sys/class/power_supply/BAT0/charge_control_end_threshold")
+          # A rename makes the end file appear with its value already in it.
+          testhost.succeed("cd /sys/class/power_supply/BAT0 && echo 95 > .end && mv .end charge_control_end_threshold")
           testhost.wait_until_succeeds("grep -qx 80 /sys/class/power_supply/BAT0/charge_control_end_threshold", timeout=30)
           testhost.wait_until_succeeds("grep -qx 40 /sys/class/power_supply/BAT0/charge_control_start_threshold", timeout=30)
           testhost.fail("command -v distrobox")

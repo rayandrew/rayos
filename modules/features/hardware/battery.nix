@@ -38,6 +38,7 @@ in
       # Type simple, so boot does not wait while the driver adds the files late.
       serviceConfig.Type = "simple";
       script = ''
+        [ -e ${dir}/charge_control_end_threshold ] || echo "waiting for ${cfg.name} charge limit files"
         for _ in $(seq 60); do
           [ -e ${dir}/charge_control_end_threshold ] && break
           sleep 1
