@@ -11,9 +11,10 @@ for _ in $(seq 60); do
   sleep 2
 done
 
-# A run cut off during an install leaves dpkg half done.
-dpkg --configure -a
+# A run cut off during an install leaves dpkg half done, with dependencies maybe missing.
+dpkg --configure -a || true
 apt-get update
+apt-get install -f -y
 apt-get install -y --no-install-recommends \
   ca-certificates curl gnupg git sudo openssh-client jq ripgrep unzip \
   build-essential python3 python3-venv nodejs npm \

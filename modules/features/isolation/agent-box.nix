@@ -207,7 +207,8 @@ let
           incus stop --force ${name} 2>/dev/null || true
           incus rebuild ${cfg.image} ${name} --force
           incus config set ${name} user.ray.setup-hash=
-          systemctl restart --wait ray-${name}-box.service
+          systemctl restart ray-${name}-box.service
+          echo "ray-box: setup runs now, follow it with: journalctl -fu ray-${name}-box"
           ;;
         *) usage; exit 2 ;;
       esac
@@ -319,6 +320,9 @@ in
         # The first setup takes long, so ray-unlock and boot must not wait for it.
         Type = "exec";
         RuntimeMaxSec = "1h";
+        # Try again later, such as when the network was down at the first image download.
+        Restart = "on-failure";
+        RestartSec = "5min";
       };
       script = ''
         set -euo pipefail
@@ -351,7 +355,8 @@ in
 
         if [ "$(incus config get ${name} user.ray.setup-hash)" != ${setupHash} ]; then
           incus file push ${setupFile} ${name}/root/ray-setup.sh
-          incus exec ${name} -- bash /root/ray-setup.sh
+          # The unit limit stops only the host client, so the box gets its own limit.
+          incus exec ${name} -- timeout -k 1m 55m bash /root/ray-setup.sh
           # Only after a full run, so a failed setup runs again at the next start.
           incus config set ${name} user.ray.setup-hash=${setupHash}
         fi

@@ -97,6 +97,7 @@
           start_all()
           outside.wait_for_unit("web.service")
           host.wait_for_unit("incus-preseed.service")
+          host.succeed("systemctl stop ray-agent-box.service")
           host.succeed("incus image import ${imageMeta} ${imageRoot} --alias testimg")
           host.succeed("systemctl restart --wait ray-agent-box.service")
           host.succeed("test $(incus exec agent -- cat /root/setup-runs | wc -l) -eq 1")
@@ -111,7 +112,8 @@
 
           with subtest("rebuild replaces the root and keeps /home"):
               host.succeed("ray-box rebuild")
-              host.succeed("test $(incus exec agent -- cat /root/setup-runs | wc -l) -eq 1")
+              host.wait_until_succeeds("test $(incus exec agent -- cat /root/setup-runs | wc -l) -eq 1")
+              host.wait_until_succeeds("systemctl show -P ActiveState ray-agent-box.service | grep -qx inactive")
               assert host.succeed("incus exec agent -- cat /home/agent/keep") == keep
 
           with subtest("walls"):
