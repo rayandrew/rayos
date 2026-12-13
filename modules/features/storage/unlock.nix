@@ -36,6 +36,26 @@ let
     '';
   };
 
+  homeDataset = "rpool/safe/home/${user}";
+
+  # Opens the home with the login password from stdin, for a session that logged in
+  # without it, such as SSH with a key.
+  ray-home-open = pkgs.writeShellApplication {
+    name = "ray-home-open";
+    runtimeInputs = [ config.boot.zfs.package ];
+    text = ''
+      IFS= read -r pass
+      status=$(zfs get -H -o value keystatus ${homeDataset})
+      if [ "$status" = unavailable ]; then
+        printf '%s\n' "$pass" | zfs load-key ${homeDataset}
+      fi
+      mounted=$(zfs get -H -o value mounted ${homeDataset})
+      if [ "$mounted" = no ]; then
+        zfs mount ${homeDataset}
+      fi
+    '';
+  };
+
   gated = {
     wantedBy = lib.mkForce [ "ray-unlocked.target" ];
     unitConfig.ConditionPathIsMountPoint = "/var/lib/incus";
@@ -57,16 +77,23 @@ in
           }
         ];
 
-        environment.systemPackages = [ ray-unlock ];
+        environment.systemPackages = [
+          ray-unlock
+          ray-home-open
+        ];
         systemd.targets.ray-unlocked.description = "Private datasets are unlocked";
 
-        # `just unlock` pipes the passphrase over SSH, so sudo cannot ask for a password.
+        # `just unlock` and `just home` pipe a secret over SSH, so sudo cannot ask for a password.
         security.sudo.extraRules = [
           {
             users = [ user ];
             commands = [
               {
                 inherit command;
+                options = [ "NOPASSWD" ];
+              }
+              {
+                command = "/run/current-system/sw/bin/ray-home-open";
                 options = [ "NOPASSWD" ];
               }
             ];
