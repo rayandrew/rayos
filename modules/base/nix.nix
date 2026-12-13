@@ -4,9 +4,9 @@
       "nix-command"
       "flakes"
     ];
-    substituters = [ "https://rayandrew.cachix.org" ];
+    substituters = [ "https://rayos.cachix.org" ];
     trusted-public-keys = [
-      "rayandrew.cachix.org-1:kJnvdWgUyErPGaQWgh/yyu91szgRYD+V/WQ4Dbc4n9M="
+      "rayos.cachix.org-1:3kkttazzpJSc0aOEmYXCETxNGip2yWvm06K68bj+Qzs="
     ];
   };
 }

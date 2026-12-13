@@ -2,9 +2,9 @@
   description = "ray: a NixOS-based distro for a desktop that also hosts AI agents";
 
   nixConfig = {
-    extra-substituters = [ "https://rayandrew.cachix.org" ];
+    extra-substituters = [ "https://rayos.cachix.org" ];
     extra-trusted-public-keys = [
-      "rayandrew.cachix.org-1:kJnvdWgUyErPGaQWgh/yyu91szgRYD+V/WQ4Dbc4n9M="
+      "rayos.cachix.org-1:3kkttazzpJSc0aOEmYXCETxNGip2yWvm06K68bj+Qzs="
     ];
   };
 
