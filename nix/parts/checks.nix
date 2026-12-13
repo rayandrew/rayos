@@ -1,13 +1,23 @@
 { inputs, ... }:
 let
   testhostModule = ../../hosts/testhost;
-  testhost = inputs.self.lib.mkHost { modules = [ testhostModule ]; };
+  testhost = inputs.self.lib.mkHost {
+    modules = [
+      testhostModule
+      { nixpkgs.hostPlatform = "x86_64-linux"; }
+    ];
+  };
 in
 {
   flake.nixosConfigurations.testhost = testhost;
 
   perSystem =
-    { lib, pkgs, ... }:
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
     {
       checks.testhost = testhost.config.system.build.toplevel;
 
@@ -36,7 +46,9 @@ in
             ''
         );
 
-      # VM tests need /dev/kvm, so they stay out of checks: nix build .#vmTests.smoke
+      # The run needs /dev/kvm, so checks build only the driver: nix build .#vmTests.smoke
+      checks.smoke-driver = config.legacyPackages.vmTests.smoke.driver;
+
       legacyPackages.vmTests.smoke = pkgs.testers.runNixOSTest {
         name = "ray-smoke";
         nodes.testhost = {
@@ -59,6 +71,15 @@ in
           testhost.wait_for_unit("home-manager-tester.service")
           testhost.succeed("test -x /etc/profiles/per-user/tester/bin/foot")
           testhost.wait_until_succeeds("journalctl -u ray-battery-limit | grep -q 'no charge limit files'", timeout=120)
+          # Fake battery files that show up after the service starts, as a slow driver does.
+          testhost.succeed("mount -t tmpfs none /sys/class/power_supply")
+          testhost.succeed("systemctl restart ray-battery-limit")
+          testhost.sleep(3)
+          testhost.succeed("mkdir /sys/class/power_supply/BAT0")
+          testhost.succeed("echo 90 > /sys/class/power_supply/BAT0/charge_control_start_threshold")
+          testhost.succeed("echo 95 > /sys/class/power_supply/BAT0/charge_control_end_threshold")
+          testhost.wait_until_succeeds("grep -qx 80 /sys/class/power_supply/BAT0/charge_control_end_threshold", timeout=30)
+          testhost.wait_until_succeeds("grep -qx 40 /sys/class/power_supply/BAT0/charge_control_start_threshold", timeout=30)
           testhost.fail("command -v distrobox")
         '';
       };

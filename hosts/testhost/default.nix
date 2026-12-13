@@ -2,7 +2,6 @@
 {
   networking.hostName = "testhost";
   networking.hostId = "8425e349";
-  nixpkgs.hostPlatform = "x86_64-linux";
 
   ray = {
     user.name = "tester";
