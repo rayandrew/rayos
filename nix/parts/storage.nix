@@ -124,7 +124,10 @@ in
               homeKeyFile = "/tmp/additionalSecret.key";
             };
           };
-          extraInstallerConfig.networking.hostId = c.networking.hostId;
+          extraInstallerConfig = {
+            networking.hostId = c.networking.hostId;
+            environment.systemPackages = [ config.packages.ray-install ];
+          };
           inherit (storagehost) extendModules;
           # disko's helper mounts the store over 9p, where the Nix daemon cannot chown it.
           # A writable layer on top, as in a normal NixOS test, lets home-manager use the daemon.
@@ -159,8 +162,10 @@ in
           };
           # The last time disko loads keys from the files is before this point.
           postDisko = ''
-            machine.succeed("zfs set keylocation=prompt rpool/private dpool/private rpool/safe/home/tester")
-            machine.succeed("chown 1000:users /mnt/home/tester && chmod 0700 /mnt/home/tester")
+            machine.succeed("ray-install finish tester 1000")
+            for ds in ["rpool/private", "dpool/private", "rpool/safe/home/tester"]:
+                machine.succeed(f"test $(zfs get -H -o value keylocation {ds}) = prompt")
+            machine.succeed("test $(stat -c %u:%g:%a /mnt/home/tester) = 1000:100:700")
           '';
           extraTestScript = ''
             machine.wait_for_unit("multi-user.target")
