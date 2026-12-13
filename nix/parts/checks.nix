@@ -53,11 +53,12 @@ in
           testhost.wait_for_unit("greetd.service")
           testhost.wait_for_unit("incus-preseed.service")
           testhost.succeed("incus network show incusbr0")
+          testhost.succeed("incus create --empty smoke-box")
+          testhost.succeed("incus config show smoke-box --expanded | grep -q 'pool: default'")
           testhost.succeed("command -v sway")
           testhost.wait_for_unit("home-manager-tester.service")
           testhost.succeed("test -x /etc/profiles/per-user/tester/bin/foot")
-          testhost.succeed("systemctl list-dependencies --plain multi-user.target | grep -q ray-battery-limit")
-          testhost.succeed("test $(systemctl show -P ConditionResult ray-battery-limit.service) = no")
+          testhost.wait_until_succeeds("journalctl -u ray-battery-limit | grep -q 'no charge limit files'", timeout=120)
           testhost.fail("command -v distrobox")
         '';
       };

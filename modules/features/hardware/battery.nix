@@ -35,13 +35,18 @@ in
     systemd.services.ray-battery-limit = {
       description = "Set battery charge limits";
       wantedBy = [ "multi-user.target" ];
-      unitConfig.ConditionPathExists = "${dir}/charge_control_end_threshold";
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-      };
-      # The driver refuses a start above the end, so clear the start first.
+      # Type simple, so boot does not wait while the driver adds the files late.
+      serviceConfig.Type = "simple";
       script = ''
+        for _ in $(seq 60); do
+          [ -e ${dir}/charge_control_end_threshold ] && break
+          sleep 1
+        done
+        if [ ! -e ${dir}/charge_control_end_threshold ]; then
+          echo "${cfg.name} has no charge limit files, nothing to set"
+          exit 0
+        fi
+        # The driver refuses a start above the end, so clear the start first.
         echo 0 > ${dir}/charge_control_start_threshold
         echo ${toString cfg.stop} > ${dir}/charge_control_end_threshold
         echo ${toString cfg.start} > ${dir}/charge_control_start_threshold

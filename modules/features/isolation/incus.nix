@@ -19,13 +19,27 @@ in
             };
           }
         ];
+        # A dir pool works on any disk. A host with ZFS disks adds its own pool.
+        storage_pools = [
+          {
+            name = "default";
+            driver = "dir";
+          }
+        ];
         profiles = [
           {
             name = "default";
-            devices.eth0 = {
-              name = "eth0";
-              network = bridge;
-              type = "nic";
+            devices = {
+              eth0 = {
+                name = "eth0";
+                network = bridge;
+                type = "nic";
+              };
+              root = {
+                path = "/";
+                pool = "default";
+                type = "disk";
+              };
             };
           }
         ];
