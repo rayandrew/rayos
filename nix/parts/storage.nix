@@ -71,6 +71,7 @@ in
     in
     {
       checks.storagehost = c.system.build.toplevel;
+      checks.storagehost-one-disk = one.system.build.toplevel;
 
       checks.storage = expectCheck "ray-storage" {
         "root is the rolled back dataset" = c.fileSystems."/".device == "rpool/local/root";

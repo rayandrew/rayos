@@ -23,7 +23,8 @@ let
     ];
     text = ''
       IFS= read -r pass
-      for ds in ${lib.escapeShellArgs parents}; do
+      parents=(${lib.escapeShellArgs parents})
+      for ds in "''${parents[@]}"; do
         # A separate assignment, so a missing pool stops the script under errexit.
         status=$(zfs get -H -o value keystatus "$ds")
         if [ "$status" = unavailable ]; then
