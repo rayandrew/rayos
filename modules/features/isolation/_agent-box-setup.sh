@@ -57,6 +57,8 @@ Wants=network-online.target
 
 [Service]
 User=agent
+WorkingDirectory=/home/agent
+Environment=PATH=/home/agent/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=T3CODE_TELEMETRY_ENABLED=false T3CODE_OTEL_SDK_DISABLED=true
 ExecStart=/bin/sh -c 'exec "\$(ls -d /home/agent/.t3/runtime/versions/*/t3 | sort -V | tail -1)" serve --host 0.0.0.0 --port $port --no-browser'
 Restart=on-failure

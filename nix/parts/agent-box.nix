@@ -115,6 +115,7 @@
               assert host.succeed("incus exec agent -- cat /home/agent/keep") == keep
 
           with subtest("walls"):
+              host.wait_for_open_port(22)
               host.wait_until_succeeds(box("ip -4 addr show eth0 | grep -q 10.177.0."), timeout=60)
               host.succeed(reach("198.51.100.1", 80))
               host.succeed(reach("10.177.0.1", 53))

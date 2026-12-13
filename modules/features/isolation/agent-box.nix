@@ -79,6 +79,9 @@ let
         "ipv4.address" = cfg.subnet;
         "ipv4.nat" = "true";
         "ipv6.address" = "none";
+        # Boxes get no host or sibling names from the bridge DNS.
+        "dns.include_hosts" = "false";
+        "dns.mode" = "none";
       };
     }
   );
@@ -140,6 +143,8 @@ let
       config = {
         "limits.cpu" = toString cfg.cpus;
         "limits.memory" = cfg.memory;
+        # The service starts the box after it applies the walls.
+        "boot.autostart" = "false";
         # Docker in the box.
         "security.nesting" = "true";
         "security.syscalls.intercept.mknod" = "true";
@@ -173,6 +178,7 @@ let
           "security.acls.default.ingress.action" = "drop";
           "security.acls.default.ingress.logged" = "true";
           "security.ipv4_filtering" = "true";
+          "security.ipv6_filtering" = "true";
           "security.port_isolation" = "true";
         };
       };
@@ -263,9 +269,9 @@ in
     # conntrack and the inet conntrack then both track DHCP and drop it.
     # Side effect: the host firewall no longer sees traffic inside any bridge.
     boot.kernel.sysctl = {
-      "net.bridge.bridge-nf-call-iptables" = 0;
-      "net.bridge.bridge-nf-call-ip6tables" = 0;
-      "net.bridge.bridge-nf-call-arptables" = 0;
+      "net.bridge.bridge-nf-call-iptables" = lib.mkDefault 0;
+      "net.bridge.bridge-nf-call-ip6tables" = lib.mkDefault 0;
+      "net.bridge.bridge-nf-call-arptables" = lib.mkDefault 0;
     };
 
     # Incus answers DHCP and DNS on the box bridge. Nothing else on the host is open to a box,
@@ -300,6 +306,11 @@ in
       after = [
         "incus.service"
         "incus-preseed.service"
+        "network-online.target"
+      ];
+      wants = [
+        "incus-preseed.service"
+        "network-online.target"
       ];
       requires = [ "incus.service" ];
       unitConfig.ConditionPathIsMountPoint = lib.mkIf config.ray.storage.unlock.enable "/var/lib/incus";
