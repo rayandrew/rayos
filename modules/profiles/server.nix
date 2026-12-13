@@ -6,6 +6,7 @@
     ray = {
       hardware.firmware.enable = lib.mkDefault true;
       network.tailscale.enable = lib.mkDefault true;
+      network.ssh.enable = lib.mkDefault true;
     };
   };
 }
