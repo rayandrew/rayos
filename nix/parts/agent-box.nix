@@ -142,6 +142,7 @@
               host.wait_until_succeeds(box("ss -ltn | grep -q :2222", "other"))
               other = host.succeed("incus list other -c4 -f csv | cut -d' ' -f1").strip()
               host.fail(reach(other, 2222))
+              host.fail(box("timeout 10 getent hosts other"))
               ll = link_local(box("ip -6 -o addr show eth0 scope link", "other"))
               host.succeed(box(f"timeout 5 socat -u /dev/null TCP6:[{ll}%eth0]:2222", "other"))
               host.fail(box(f"timeout 5 socat -u /dev/null TCP6:[{ll}%eth0]:2222"))

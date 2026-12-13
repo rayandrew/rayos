@@ -82,6 +82,8 @@ let
         # Boxes get no host or sibling names from the bridge DNS.
         "dns.include_hosts" = "false";
         "dns.mode" = "none";
+        # dns.mode=none still lets a box register its DHCP host name.
+        "raw.dnsmasq" = "dhcp-ignore-names";
       };
     }
   );
@@ -201,6 +203,7 @@ let
             echo "ray-box: run as root" >&2
             exit 1
           fi
+          systemctl stop ray-${name}-box.service
           incus stop --force ${name} 2>/dev/null || true
           incus rebuild ${cfg.image} ${name} --force
           incus config set ${name} user.ray.setup-hash=
@@ -282,8 +285,9 @@ in
         chain input {
           type filter hook input priority filter - 1; policy accept;
           iifname "${bridge}" ct state established,related accept
-          iifname "${bridge}" udp dport { 53, 67 } accept
-          iifname "${bridge}" tcp dport 53 accept
+          iifname "${bridge}" ip daddr ${gateway} udp dport { 53, 67 } accept
+          iifname "${bridge}" ip daddr 255.255.255.255 udp dport 67 accept
+          iifname "${bridge}" ip daddr ${gateway} tcp dport 53 accept
           iifname "${bridge}" drop
         }
       '';
@@ -306,12 +310,8 @@ in
       after = [
         "incus.service"
         "incus-preseed.service"
-        "network-online.target"
       ];
-      wants = [
-        "incus-preseed.service"
-        "network-online.target"
-      ];
+      wants = [ "incus-preseed.service" ];
       requires = [ "incus.service" ];
       unitConfig.ConditionPathIsMountPoint = lib.mkIf config.ray.storage.unlock.enable "/var/lib/incus";
       path = [ config.virtualisation.incus.package ];
@@ -332,9 +332,12 @@ in
         incus profile show ${profile} >/dev/null 2>&1 || incus profile create ${profile}
         incus profile edit ${profile} < ${profileYaml}
 
-        if ! incus info ${name} >/dev/null 2>&1; then
-          incus init ${cfg.image} ${name} --profile ${profile}
-        fi
+        # The first image download waits for the network here, not in boot or ray-unlock.
+        for _ in $(seq 30); do
+          incus info ${name} >/dev/null 2>&1 && break
+          incus init ${cfg.image} ${name} --profile ${profile} || sleep 10
+        done
+        incus info ${name} >/dev/null
         incus start ${name} 2>/dev/null || true
         for _ in $(seq 60); do
           incus exec ${name} -- true 2>/dev/null && break
