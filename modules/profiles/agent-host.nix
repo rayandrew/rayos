@@ -8,6 +8,7 @@
       isolation.incus.enable = lib.mkDefault true;
       hardware.zfs.enable = lib.mkDefault true;
       network.tailscale.enable = lib.mkDefault true;
+      network.ssh.enable = lib.mkDefault true;
     };
   };
 }

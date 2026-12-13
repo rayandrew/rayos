@@ -16,6 +16,8 @@
       compat.appimage.enable = lib.mkDefault true;
       compat.distrobox.enable = lib.mkDefault true;
       network.tailscale.enable = lib.mkDefault true;
+      network.networkManager.enable = lib.mkDefault true;
+      network.ssh.enable = lib.mkDefault true;
     };
   };
 }

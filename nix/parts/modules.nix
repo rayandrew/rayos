@@ -4,6 +4,9 @@
     nixosModules.default = {
       imports = [
         inputs.home-manager.nixosModules.home-manager
+        inputs.disko.nixosModules.disko
+        inputs.impermanence.nixosModules.impermanence
+        inputs.sops-nix.nixosModules.sops
         (inputs.import-tree ../../modules)
       ];
       _module.args.rayInputs = inputs;

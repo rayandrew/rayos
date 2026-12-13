@@ -1,0 +1,219 @@
+{ inputs, ... }:
+let
+  testhostModule = ../../hosts/testhost;
+
+  # Test-only secrets. disko's test helper writes these two key files in the installer.
+  privatePassphrase = "secretsecret";
+  userPassword = "additionalSecret";
+
+  storageModule = dataDisk: {
+    nixpkgs.hostPlatform = "x86_64-linux";
+    ray.storage = {
+      disks = {
+        enable = true;
+        systemDisk = "/dev/vdb";
+        inherit dataDisk;
+        privateKeyFile = "/tmp/secret.key";
+        homeKeyFile = "/tmp/additionalSecret.key";
+      };
+      impermanence.enable = true;
+      unlock.enable = true;
+    };
+    users.users.tester.password = userPassword;
+  };
+
+  mkStorageHost =
+    dataDisk:
+    inputs.self.lib.mkHost {
+      modules = [
+        testhostModule
+        (storageModule dataDisk)
+      ];
+    };
+  storagehost = mkStorageHost "/dev/vdc";
+  storagehostOneDisk = mkStorageHost null;
+in
+{
+  flake.nixosConfigurations.storagehost = storagehost;
+
+  perSystem =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      expectCheck =
+        name: expect:
+        let
+          wrong = lib.filterAttrs (_: ok: !ok) expect;
+        in
+        pkgs.runCommand name { } (
+          if wrong == { } then
+            "touch $out"
+          else
+            ''
+              echo "failed: ${lib.concatStringsSep ", " (lib.attrNames wrong)}"
+              exit 1
+            ''
+        );
+
+      c = storagehost.config;
+      one = storagehostOneDisk.config;
+      incusUnits = [
+        c.systemd.services.incus
+        c.systemd.services.incus-startup
+        c.systemd.services.incus-preseed
+        c.systemd.sockets.incus
+        c.systemd.sockets.incus-user
+      ];
+    in
+    {
+      checks.storagehost = c.system.build.toplevel;
+
+      checks.storage = expectCheck "ray-storage" {
+        "root is the rolled back dataset" = c.fileSystems."/".device == "rpool/local/root";
+        "persist is needed for boot" = c.fileSystems."/persist".neededForBoot;
+        "home of the user is not mounted at boot" = !(c.fileSystems ? "/home/tester");
+        "incus data is not mounted at boot" = !(c.fileSystems ? "/var/lib/incus");
+        "shared folder is not mounted at boot" = !(c.fileSystems ? "/srv/shared");
+        "boot never asks for a key" = !c.boot.zfs.requestEncryptionCredentials;
+        "only password logins open the home" =
+          lib.attrNames (lib.filterAttrs (_: s: s.zfs) c.security.pam.services) == [
+            "greetd"
+            "login"
+            "passwd"
+          ];
+        "root rolls back before it mounts" =
+          lib.elem "sysroot.mount" c.boot.initrd.systemd.services.ray-rollback-root.before;
+        "locked home is closed at boot" =
+          c.systemd.services.ray-close-home.wantedBy == [ "multi-user.target" ];
+        "machine id is kept" = lib.elem "/etc/machine-id" (
+          map (f: f.filePath) c.environment.persistence."/persist".files
+        );
+        "every incus unit waits for the unlock" = lib.all (
+          u: u.wantedBy == [ "ray-unlocked.target" ]
+        ) incusUnits;
+        "one-disk host has no data pool" = !(one.disko.devices.zpool ? dpool);
+        "one-disk host has no shared folder" = !(one.fileSystems ? "/srv/shared");
+      };
+
+      checks.install-driver = config.vmTests.install.driver;
+
+      vmTests.install =
+        let
+          diskoLib = pkgs.callPackage "${inputs.disko}/lib" {
+            makeTest = import "${pkgs.path}/nixos/tests/make-test-python.nix";
+            eval-config = import "${pkgs.path}/nixos/lib/eval-config.nix";
+            qemu-common = import "${pkgs.path}/nixos/lib/qemu-common.nix";
+          };
+        in
+        diskoLib.testLib.makeDiskoTest {
+          inherit pkgs;
+          name = "ray-install";
+          disko-config = {
+            networking.hostId = c.networking.hostId;
+            disko.devices = import ../../modules/features/storage/_layout.nix {
+              inherit lib;
+              user = "tester";
+              systemDisk = "/dev/vdb";
+              dataDisk = "/dev/vdc";
+              privateKeyFile = "/tmp/secret.key";
+              homeKeyFile = "/tmp/additionalSecret.key";
+            };
+          };
+          extraInstallerConfig.networking.hostId = c.networking.hostId;
+          inherit (storagehost) extendModules;
+          # disko's helper mounts the store over 9p, where the Nix daemon cannot chown it.
+          # A writable layer on top, as in a normal NixOS test, lets home-manager use the daemon.
+          extraSystemConfig = {
+            fileSystems = {
+              "/nix/.ro-store" = {
+                device = "nix-store";
+                fsType = "9p";
+                neededForBoot = true;
+                options = [
+                  "trans=virtio"
+                  "version=9p2000.L"
+                  "cache=loose"
+                ];
+              };
+              "/nix/.rw-store" = {
+                fsType = "tmpfs";
+                options = [ "mode=0755" ];
+                neededForBoot = true;
+              };
+              "/nix/store" = lib.mkOverride 40 {
+                fsType = "overlay";
+                device = "overlay";
+                neededForBoot = true;
+                overlay = {
+                  lowerdir = [ "/nix/.ro-store" ];
+                  upperdir = "/nix/.rw-store/upper";
+                  workdir = "/nix/.rw-store/work";
+                };
+              };
+            };
+          };
+          # The last time disko loads keys from the files is before this point.
+          postDisko = ''
+            machine.succeed("zfs set keylocation=prompt rpool/private dpool/private rpool/safe/home/tester")
+            machine.succeed("chown 1000:users /mnt/home/tester && chmod 0700 /mnt/home/tester")
+          '';
+          extraTestScript = ''
+            machine.wait_for_unit("multi-user.target")
+            machine_id = machine.succeed("cat /etc/machine-id").strip()
+            machine.succeed("touch /ephemeral-check")
+            machine.succeed("mkdir -p /persist/keep && touch /persist/keep/file")
+
+            for path in ["/var/lib/incus", "/srv/shared", "/home/tester"]:
+                machine.fail(f"mountpoint -q {path}")
+            for unit in ["incus.service", "incus-startup.service", "incus-preseed.service", "incus.socket", "incus-user.socket"]:
+                machine.fail(f"systemctl is-active --quiet {unit}")
+
+            # shutdown and start wait for each step, so the old shell cannot answer.
+            machine.shutdown()
+            machine.start()
+            machine.wait_for_unit("multi-user.target")
+            machine.fail("test -e /ephemeral-check")
+            machine.succeed("test -e /persist/keep/file")
+            assert machine.succeed("cat /etc/machine-id").strip() == machine_id, "machine id changed"
+
+            machine.succeed("echo ${privatePassphrase} | ray-unlock")
+            machine.succeed("mountpoint -q /var/lib/incus")
+            machine.succeed("mountpoint -q /srv/shared")
+            machine.wait_for_unit("incus-preseed.service")
+            machine.succeed("incus network show incusbr0")
+            machine.succeed("echo ${privatePassphrase} | ray-unlock")
+
+            # disko's helper registers the store paths only in the installer, which nixos-install would copy.
+            machine.succeed("nix-store --load-db < ${
+              pkgs.closureInfo { rootPaths = [ c.home-manager.users.tester.home.activationPackage ]; }
+            }/registration")
+            machine.fail("mountpoint -q /home/tester")
+            # A session without the password must not write into the closed mount point.
+            machine.fail("runuser -u tester -- touch /home/tester/leak", timeout=30)
+            # An open session without the password, such as SSH, starts the user manager first.
+            machine.succeed("systemctl start user@1000.service")
+            machine.fail("systemctl is-active home-manager-tester.service")
+            machine.send_key("alt-f2")
+            machine.wait_until_tty_matches("2", "login: ")
+            machine.send_chars("tester\n")
+            machine.wait_until_tty_matches("2", "Password: ")
+            machine.send_chars("${userPassword}\n")
+            try:
+                machine.wait_until_succeeds("mountpoint -q /home/tester", timeout=60)
+            except Exception:
+                print(machine.execute("ls -ld /home/tester; ls -la /run/pam_zfs_key* /var/run/pam_zfs_key* 2>&1; for f in /run/pam_zfs_key*/*; do echo $f; cat $f; done; zfs get -H keystatus,mounted,canmount,mountpoint rpool/safe/home/tester")[1])
+                raise
+            try:
+                machine.wait_until_succeeds("systemctl is-active home-manager-tester.service", timeout=180)
+                machine.succeed("test -e /home/tester/.config/sway/config")
+            except Exception:
+                print(machine.execute("su tester -s /bin/sh -c 'XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/tester VERBOSE=1 ${c.home-manager.users.tester.home.activationPackage}/activate' 2>&1 | tail -40")[1])
+                raise
+          '';
+        };
+    };
+}

@@ -4,7 +4,14 @@ let
   testhost = inputs.self.lib.mkHost {
     modules = [
       testhostModule
-      { nixpkgs.hostPlatform = "x86_64-linux"; }
+      {
+        nixpkgs.hostPlatform = "x86_64-linux";
+        boot.loader.grub.enable = false;
+        fileSystems."/" = {
+          device = "/dev/disk/by-label/nixos";
+          fsType = "ext4";
+        };
+      }
     ];
   };
 in
@@ -32,6 +39,9 @@ in
             "ray.compat.appimage.enable" = true;
             "virtualisation.podman.enable" = false;
             "ray.hardware.firmware.enable" = true;
+            "ray.network.ssh.enable" = true;
+            "ray.network.networkManager.enable" = true;
+            "services.openssh.settings.PasswordAuthentication" = false;
           };
           actual = path: lib.getAttrFromPath (lib.splitString "." path) testhost.config;
           wrong = lib.filterAttrs (path: want: actual path != want) expect;
@@ -47,9 +57,9 @@ in
         );
 
       # The run needs /dev/kvm, so checks build only the driver: nix build .#vmTests.smoke
-      checks.smoke-driver = config.legacyPackages.vmTests.smoke.driver;
+      checks.smoke-driver = config.vmTests.smoke.driver;
 
-      legacyPackages.vmTests.smoke = pkgs.testers.runNixOSTest {
+      vmTests.smoke = pkgs.testers.runNixOSTest {
         name = "ray-smoke";
         nodes.testhost = {
           imports = [
@@ -62,6 +72,8 @@ in
         testScript = ''
           testhost.wait_for_unit("multi-user.target")
           testhost.wait_for_unit("tailscaled.service")
+          testhost.wait_for_unit("sshd.service")
+          testhost.wait_for_unit("NetworkManager.service")
           testhost.wait_for_unit("greetd.service")
           testhost.wait_for_unit("incus-preseed.service")
           testhost.succeed("incus network show incusbr0")
