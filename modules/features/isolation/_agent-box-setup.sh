@@ -15,7 +15,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
   ca-certificates curl gnupg git sudo openssh-client jq ripgrep unzip \
   build-essential python3 python3-venv nodejs npm \
-  docker.io chromium xvfb x11vnc
+  docker.io docker-cli chromium xvfb x11vnc
 
 install -d -m 0755 /usr/share/keyrings
 curl -fsSL https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg \
@@ -43,10 +43,10 @@ chmod 0440 /etc/sudoers.d/agent
 
 npm install -g @openai/codex
 if [ ! -x /home/agent/.local/bin/claude ]; then
-  sudo -iu agent bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
+  sudo -iu agent bash -c 'set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash'
 fi
 if ! ls /home/agent/.t3/runtime/versions/*/t3 >/dev/null 2>&1; then
-  sudo -iu agent sh -c 'curl -fsSL https://t3.codes/install.sh | sh'
+  sudo -iu agent bash -c 'set -o pipefail; curl -fsSL https://t3.codes/install.sh | sh'
 fi
 
 cat >/etc/systemd/system/t3.service <<EOF

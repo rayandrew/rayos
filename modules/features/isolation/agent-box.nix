@@ -191,10 +191,14 @@ let
       }
       case ''${1-} in
         rebuild)
+          if [ "$(id -u)" != 0 ]; then
+            echo "ray-box: run as root" >&2
+            exit 1
+          fi
           incus stop --force ${name} 2>/dev/null || true
           incus rebuild ${cfg.image} ${name} --force
-          incus config unset ${name} user.ray.setup-hash
-          systemctl restart ray-${name}-box.service
+          incus config set ${name} user.ray.setup-hash=
+          systemctl restart --wait ray-${name}-box.service
           ;;
         *) usage; exit 2 ;;
       esac
@@ -257,6 +261,7 @@ in
 
     # The NixOS incus module loads br_netfilter. With a NIC ACL the bridge
     # conntrack and the inet conntrack then both track DHCP and drop it.
+    # Side effect: the host firewall no longer sees traffic inside any bridge.
     boot.kernel.sysctl = {
       "net.bridge.bridge-nf-call-iptables" = 0;
       "net.bridge.bridge-nf-call-ip6tables" = 0;
@@ -300,10 +305,8 @@ in
       unitConfig.ConditionPathIsMountPoint = lib.mkIf config.ray.storage.unlock.enable "/var/lib/incus";
       path = [ config.virtualisation.incus.package ];
       serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        # The first setup installs packages over a slow link.
-        TimeoutStartSec = "1h";
+        # The first setup takes long, so ray-unlock and boot must not wait for it.
+        Type = "exec";
       };
       script = ''
         set -euo pipefail
