@@ -29,13 +29,21 @@ apt-get update
 apt-get install -y --no-install-recommends tailscale
 
 # The tailnet identity lives on the home volume, so a rebuild keeps the same node.
+# systemd refuses a symlink as a state directory, so bind the home folder over it.
 install -d -m 0700 /home/.ray/tailscale
-if [ ! -L /var/lib/tailscale ]; then
-  systemctl stop tailscaled || true
-  rm -rf /var/lib/tailscale
-  ln -s /home/.ray/tailscale /var/lib/tailscale
+if [ -L /var/lib/tailscale ]; then
+  rm /var/lib/tailscale
 fi
-systemctl enable --now tailscaled docker
+install -d -m 0700 /var/lib/tailscale
+install -d /etc/systemd/system/tailscaled.service.d
+cat >/etc/systemd/system/tailscaled.service.d/ray-state.conf <<'EOF'
+[Service]
+BindPaths=/home/.ray/tailscale:/var/lib/tailscale
+EOF
+systemctl daemon-reload
+systemctl reset-failed tailscaled || true
+systemctl enable docker tailscaled
+systemctl restart docker tailscaled
 
 if ! id agent >/dev/null 2>&1; then
   useradd --uid 1000 --create-home --shell /bin/bash agent
