@@ -255,13 +255,27 @@ in
 
     environment.systemPackages = [ ray-box ];
 
-    # Incus answers DHCP and DNS on the box bridge. Nothing else on the host is open to a box.
     # The NixOS incus module loads br_netfilter. With a NIC ACL the bridge
     # conntrack and the inet conntrack then both track DHCP and drop it.
     boot.kernel.sysctl = {
       "net.bridge.bridge-nf-call-iptables" = 0;
       "net.bridge.bridge-nf-call-ip6tables" = 0;
       "net.bridge.bridge-nf-call-arptables" = 0;
+    };
+
+    # Incus answers DHCP and DNS on the box bridge. Nothing else on the host is open to a box,
+    # also not a port that the host opens on all interfaces or a public address of the host.
+    networking.nftables.tables.ray-box = {
+      family = "inet";
+      content = ''
+        chain input {
+          type filter hook input priority filter - 1; policy accept;
+          iifname "${bridge}" ct state established,related accept
+          iifname "${bridge}" udp dport { 53, 67 } accept
+          iifname "${bridge}" tcp dport 53 accept
+          iifname "${bridge}" drop
+        }
+      '';
     };
 
     networking.firewall.interfaces.${bridge} = {
@@ -314,6 +328,8 @@ in
         # Exec can fail while the box still boots, so wait for its boot to end.
         # A degraded box still gets its setup, so the exit code does not count.
         incus exec ${name} -- systemctl is-system-running --wait >/dev/null || true
+        # Fails the unit when the box never came up.
+        incus exec ${name} -- true
 
         if [ "$(incus config get ${name} user.ray.setup-hash)" != ${setupHash} ]; then
           incus file push ${setupFile} ${name}/root/ray-setup.sh

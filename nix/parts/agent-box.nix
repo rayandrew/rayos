@@ -112,12 +112,14 @@
               host.succeed(reach("10.177.0.1", 53))
               host.fail(reach("10.177.0.1", 22))
               host.fail(reach(lan_ip(host), 22))
+              host.fail(reach("198.51.100.2", 22))
               host.fail(reach(lan_ip(outside), 80))
               host.succeed(box("test -z \"$(ip -6 route show default)\""))
 
           with subtest("only the T3 port is open from the host"):
               host.succeed(box("systemd-run socat TCP-LISTEN:3773,fork,reuseaddr SYSTEM:true"))
               host.succeed(box("systemd-run socat TCP-LISTEN:2222,fork,reuseaddr SYSTEM:true"))
+              host.wait_until_succeeds(box("ss -ltn | grep -q :2222"))
               ip = host.succeed("incus list agent -c4 -f csv | cut -d' ' -f1").strip()
               host.wait_until_succeeds(f"timeout 5 bash -c 'echo > /dev/tcp/{ip}/3773'", timeout=30)
               host.fail(f"timeout 5 bash -c 'echo > /dev/tcp/{ip}/2222'")
@@ -129,6 +131,7 @@
               host.wait_until_succeeds(box("ip -4 addr show eth0 | grep -q 10.177.0.", "other"), timeout=60)
               host.succeed(reach("198.51.100.1", 80, "other"))
               host.succeed(box("systemd-run socat TCP-LISTEN:2222,fork,reuseaddr SYSTEM:true", "other"))
+              host.wait_until_succeeds(box("ss -ltn | grep -q :2222", "other"))
               other = host.succeed("incus list other -c4 -f csv | cut -d' ' -f1").strip()
               host.fail(reach(other, 2222))
         '';
