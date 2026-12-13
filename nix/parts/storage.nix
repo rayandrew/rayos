@@ -224,13 +224,21 @@ in
             machine.send_chars("exit\n")
             machine.wait_until_succeeds("zfs unmount rpool/safe/home/tester", timeout=60)
             machine.succeed("zfs unload-key rpool/safe/home/tester")
-            # A session without the password, such as SSH, opens it with ray-home-open.
-            machine.fail("echo wrong | ray-home-open")
+            # A session without the password, such as SSH, opens it with ray-home-open through sudo.
+            home_open = "runuser -u tester -- sudo -n /run/current-system/sw/bin/ray-home-open"
+            machine.fail(f"echo wrong | {home_open}")
             machine.fail("mountpoint -q /home/tester")
-            machine.succeed("echo ${userPassword} | ray-home-open")
+            machine.succeed(f"echo ${userPassword} | {home_open}")
             machine.succeed("mountpoint -q /home/tester")
             machine.succeed("test -e /home/tester/.config/sway/config")
-            machine.succeed("echo ${userPassword} | ray-home-open")
+            machine.succeed(f"echo ${userPassword} | {home_open}")
+            # A password login next to the open home still works.
+            machine.wait_until_tty_matches("2", "login: ")
+            machine.send_chars("tester\n")
+            machine.wait_until_tty_matches("2", "Password: ")
+            machine.send_chars("${userPassword}\n")
+            machine.wait_until_succeeds("pgrep -u tester -t tty2 bash", timeout=60)
+            machine.succeed("mountpoint -q /home/tester")
           '';
         };
     };
