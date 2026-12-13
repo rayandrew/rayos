@@ -318,6 +318,7 @@ in
       serviceConfig = {
         # The first setup takes long, so ray-unlock and boot must not wait for it.
         Type = "exec";
+        RuntimeMaxSec = "1h";
       };
       script = ''
         set -euo pipefail

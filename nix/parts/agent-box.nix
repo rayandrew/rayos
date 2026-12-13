@@ -145,9 +145,8 @@
               ll = link_local(box("ip -6 -o addr show eth0 scope link", "other"))
               host.succeed(box(f"timeout 5 socat -u /dev/null TCP6:[{ll}%eth0]:2222", "other"))
               host.fail(box(f"timeout 5 socat -u /dev/null TCP6:[{ll}%eth0]:2222"))
-              host_ll = link_local("ip -6 -o addr show raybox0 scope link")
-              if host_ll:
-                  host.fail(box(f"timeout 5 socat -u /dev/null TCP6:[{host_ll}%eth0]:22"))
+              # No IPv6 address on the bridge means no IPv6 path from a box to the host.
+              host.fail("ip -6 addr show raybox0 | grep -q inet6")
         '';
       };
     };
