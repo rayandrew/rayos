@@ -5,6 +5,10 @@ let
   # Test-only secrets. disko's test helper writes these two key files in the installer.
   privatePassphrase = "secretsecret";
   userPassword = "additionalSecret";
+  newPassword = "changedSecret1";
+  newerPassword = "changedSecret2";
+  lastPassword = "changedSecret3";
+  hashFile = "/persist/etc/ray/tester.hash";
 
   storageModule = dataDisk: {
     nixpkgs.hostPlatform = "x86_64-linux";
@@ -19,7 +23,7 @@ let
       impermanence.enable = true;
       unlock.enable = true;
     };
-    users.users.tester.password = userPassword;
+    users.users.tester.hashedPasswordFile = hashFile;
   };
 
   mkStorageHost =
@@ -84,8 +88,16 @@ in
           lib.attrNames (lib.filterAttrs (_: s: s.zfs) c.security.pam.services) == [
             "greetd"
             "login"
-            "passwd"
           ];
+        "plain passwd sends only the ray user to ray-passwd" =
+          c.security.pam.services.passwd.rules.password.ray-passwd-deny.enable
+          &&
+            c.security.pam.services.passwd.rules.password.ray-other-user.args == [
+              "quiet"
+              "user"
+              "!="
+              "tester"
+            ];
         "root rolls back before it mounts" =
           lib.elem "sysroot.mount" c.boot.initrd.systemd.services.ray-rollback-root.before;
         "locked home is closed at boot" =
@@ -126,7 +138,10 @@ in
           };
           extraInstallerConfig = {
             networking.hostId = c.networking.hostId;
-            environment.systemPackages = [ config.packages.ray-install ];
+            environment.systemPackages = [
+              config.packages.ray-install
+              pkgs.mkpasswd
+            ];
           };
           inherit (storagehost) extendModules;
           # disko's helper mounts the store over 9p, where the Nix daemon cannot chown it.
@@ -166,6 +181,7 @@ in
             for ds in ["rpool/private", "dpool/private", "rpool/safe/home/tester"]:
                 machine.succeed(f"test $(zfs get -H -o value keylocation {ds}) = prompt")
             machine.succeed("test $(stat -c %u:%g:%a /mnt/home/tester) = 1000:100:700")
+            machine.succeed("mkdir -p /mnt${dirOf hashFile} && echo ${userPassword} | mkpasswd -m yescrypt -s > /mnt${hashFile} && chmod 600 /mnt${hashFile}")
           '';
           extraTestScript = ''
             machine.wait_for_unit("multi-user.target")
@@ -226,7 +242,11 @@ in
             machine.succeed("zfs unload-key rpool/safe/home/tester")
             # A session without the password, such as SSH, opens it with ray-home-open through sudo.
             home_open = "runuser -u tester -- sudo -n /run/current-system/sw/bin/ray-home-open"
+            import time
+
+            start = time.monotonic()
             machine.fail(f"echo wrong | {home_open}")
+            assert time.monotonic() - start >= 3, "a wrong password must wait 3 s"
             machine.fail("mountpoint -q /home/tester")
             machine.succeed(f"echo ${userPassword} | {home_open}")
             machine.succeed("mountpoint -q /home/tester")
@@ -239,6 +259,93 @@ in
             machine.send_chars("${userPassword}\n")
             machine.wait_until_succeeds("pgrep -u tester -t tty2 bash", timeout=60)
             machine.succeed("mountpoint -q /home/tester")
+
+            home = "rpool/safe/home/tester"
+            passwd ="runuser -u tester -- sudo -n /run/current-system/sw/bin/ray-passwd --stdin"
+
+            def key_takes(pw):
+                return machine.execute(f"echo {pw} | zfs load-key -n {home}")[0] == 0
+
+            def hash_now():
+                return machine.succeed("cat ${hashFile}").strip()
+
+            def assert_password(pw):
+                assert key_takes(pw), f"the home key does not take {pw}"
+                h = hash_now()
+                shadow = machine.succeed("getent shadow tester | cut -d: -f2").strip()
+                assert shadow == h, "/etc/shadow differs from the hash file"
+                setting = h.rsplit("$", 1)[0]
+                machine.succeed(f"test \"$(echo {pw} | mkpasswd -s -S '{setting}')\" = '{h}'")
+                machine.succeed("test $(stat -c %u:%a ${hashFile}) = 0:600")
+
+            with subtest("plain passwd for the user stops and names ray-passwd"):
+                rc, out = machine.execute("runuser -u tester -- passwd < /dev/null 2>&1")
+                assert rc != 0 and "ray-passwd" in out, out
+
+            with subtest("a refused run changes nothing"):
+                before = (hash_now(), machine.succeed("getent shadow tester"))
+                start = time.monotonic()
+                machine.fail(f"printf '%s\\n%s\\n' wrong-password ${newPassword} | {passwd}")
+                assert time.monotonic() - start >= 3, "a wrong old password must wait 3 s"
+                machine.fail(f"printf '%s\\n%s\\n' ${userPassword} short | {passwd}")
+                machine.fail(f"printf '%s\\n%s\\n' ${userPassword} ${userPassword} | {passwd}")
+                machine.fail("runuser -u tester -- sudo -n /run/current-system/sw/bin/ray-passwd < /dev/null")
+                assert (hash_now(), machine.succeed("getent shadow tester")) == before
+                assert key_takes("${userPassword}")
+
+            with subtest("a change works while the home is mounted and in use"):
+                machine.succeed("pgrep -u tester -t tty2 bash")
+                # The last line has no newline, as from a pipe that ends without one.
+                machine.succeed(f"printf '%s\\n%s' ${userPassword} ${newPassword} | {passwd}")
+                assert not key_takes("${userPassword}")
+                assert_password("${newPassword}")
+                machine.succeed("mountpoint -q /home/tester")
+                machine.succeed(f"test $(zfs get -H -o value keystatus {home}) = available")
+                # The same run again finds the key done and exits 0.
+                machine.succeed(f"printf '%s\\n%s\\n' ${userPassword} ${newPassword} | {passwd}")
+
+            with subtest("a change works while the home is locked, and it stays locked"):
+                machine.send_chars("exit\n")
+                machine.wait_until_succeeds(f"zfs unmount {home}", timeout=60)
+                machine.succeed(f"zfs unload-key {home}")
+                machine.succeed(f"printf '%s\\n%s\\n' ${newPassword} ${newerPassword} | {passwd}")
+                assert_password("${newerPassword}")
+                machine.succeed(f"test $(zfs get -H -o value keystatus {home}) = unavailable")
+
+            with subtest("a rerun finishes a change that stopped after the key load"):
+                machine.succeed("touch /run/ray-passwd.loaded")
+                machine.succeed(f"echo ${newerPassword} | zfs load-key {home}")
+                machine.succeed(f"printf '%s\\n%s\\n' ${newerPassword} ${lastPassword} | {passwd}")
+                assert_password("${lastPassword}")
+                machine.succeed(f"test $(zfs get -H -o value keystatus {home}) = unavailable")
+                machine.succeed("test ! -e /run/ray-passwd.loaded")
+                # Back to the state that the next subtest starts from.
+                machine.succeed(f"printf '%s\\n%s\\n' ${lastPassword} ${newerPassword} | {passwd}")
+                assert_password("${newerPassword}")
+
+            with subtest("a rerun finishes a change that stopped after the key change"):
+                # As a crashed run leaves it: the mark, the key loaded and changed, the old hash file.
+                machine.succeed("touch /run/ray-passwd.loaded")
+                machine.succeed(f"echo ${newerPassword} | zfs load-key {home}")
+                machine.succeed(f"echo ${lastPassword} | zfs change-key -o keyformat=passphrase -o keylocation=prompt {home}")
+                machine.succeed(f"printf '%s\\n%s\\n' ${newerPassword} ${lastPassword} | {passwd}")
+                assert_password("${lastPassword}")
+                machine.succeed(f"test $(zfs get -H -o value keystatus {home}) = unavailable")
+                machine.succeed("test ! -e /run/ray-passwd.loaded")
+                machine.succeed(f"printf '%s\\n%s\\n' ${newerPassword} ${lastPassword} | {passwd}")
+                assert_password("${lastPassword}")
+
+            with subtest("after a boot the new password logs in and opens the home"):
+                machine.shutdown()
+                machine.start()
+                machine.wait_for_unit("multi-user.target")
+                assert_password("${lastPassword}")
+                machine.send_key("alt-f2")
+                machine.wait_until_tty_matches("2", "login: ")
+                machine.send_chars("tester\n")
+                machine.wait_until_tty_matches("2", "Password: ")
+                machine.send_chars("${lastPassword}\n")
+                machine.wait_until_succeeds("mountpoint -q /home/tester", timeout=60)
           '';
         };
     };
