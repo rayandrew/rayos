@@ -16,5 +16,7 @@ in
     boot.supportedFilesystems.zfs = true;
     boot.kernelParams = [ "zfs.zfs_arc_max=${toString (cfg.arcMaxGiB * 1024 * 1024 * 1024)}" ];
     services.zfs.autoScrub.enable = true;
+    # A weekly trim, not autotrim, because some SSDs stall on a constant stream of discards.
+    services.zfs.trim.enable = true;
   };
 }

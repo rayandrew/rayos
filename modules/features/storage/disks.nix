@@ -23,6 +23,21 @@ in
       default = null;
       description = "Disk for the data pool dpool, or null for none. disko wipes it.";
     };
+    boxDisk = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Disk for the box pool boxpool, where Incus keeps the boxes, or null for none. disko wipes it.";
+    };
+    boxSpecialSize = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "500G";
+      description = ''
+        Size of a partition on the system disk that boxpool uses as a special vdev, or null for none.
+        It holds the metadata and the blocks of 64K or less, so small files stay on the fast disk.
+        If either disk fails, boxpool is lost.
+      '';
+    };
     privateKeyFile = lib.mkOption {
       type = lib.types.str;
       default = "/tmp/ray-private.key";
@@ -36,7 +51,21 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = cfg.boxSpecialSize == null || cfg.boxDisk != null;
+        message = "ray.storage.disks.boxSpecialSize needs ray.storage.disks.boxDisk.";
+      }
+      {
+        # Only ray.storage.unlock holds Incus back until the key of boxpool/private loads.
+        assertion = cfg.boxDisk == null || config.ray.storage.unlock.enable;
+        message = "ray.storage.disks.boxDisk needs ray.storage.unlock.";
+      }
+    ];
+
     ray.hardware.zfs.enable = true;
+    # NixOS imports a pool at boot only for its mounts, and Incus mounts the boxpool datasets itself.
+    boot.zfs.extraPools = lib.optional (cfg.boxDisk != null) "boxpool";
 
     boot.loader.systemd-boot.enable = true;
     # Keys load after boot, by ray-unlock or at login, so boot never waits for one.
@@ -58,6 +87,8 @@ in
       inherit (cfg)
         systemDisk
         dataDisk
+        boxDisk
+        boxSpecialSize
         privateKeyFile
         homeKeyFile
         ;
