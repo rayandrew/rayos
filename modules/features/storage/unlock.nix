@@ -13,7 +13,10 @@ let
   home = "/home/${user}";
   homeMount = "${utils.escapeSystemdPath home}.mount";
 
-  parents = [ "rpool/private" ] ++ lib.optional (disks.dataDisk != null) "dpool/private";
+  # rpool must unlock. A pool on another disk may be gone, and the rest still opens without it.
+  extraParents =
+    lib.optional (disks.dataDisk != null) "dpool/private"
+    ++ lib.optional (disks.boxDisk != null) "boxpool/private";
 
   ray-unlock = pkgs.writeShellApplication {
     name = "ray-unlock";
@@ -25,9 +28,18 @@ let
     ];
     text = ''
       IFS= read -r pass
-      parents=(${lib.escapeShellArgs parents})
+      parents=(rpool/private)
+      extra=(${lib.escapeShellArgs extraParents})
+      for ds in "''${extra[@]}"; do
+        if zpool list -H -o name "''${ds%%/*}" >/dev/null 2>&1; then
+          parents+=("$ds")
+        else
+          logger -t ray-unlock -p daemon.err "pool ''${ds%%/*} is missing, so $ds stays locked"
+          echo "ray-unlock: pool ''${ds%%/*} is missing, so $ds stays locked." >&2
+        fi
+      done
       for ds in "''${parents[@]}"; do
-        # A separate assignment, so a missing pool stops the script under errexit.
+        # A separate assignment, so a missing rpool stops the script under errexit.
         status=$(zfs get -H -o value keystatus "$ds")
         if [ "$status" = unavailable ]; then
           # sudo lets this run without a password, so slow down a guess.

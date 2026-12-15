@@ -30,10 +30,10 @@
             local user=$1 uid=$2 pool ds location
             local pools=()
             # Only the pools of the ray layout, never another pool that this machine imported.
-            for pool in rpool dpool; do
+            for pool in rpool dpool boxpool; do
               if zpool list "$pool" >/dev/null 2>&1; then pools+=("$pool"); fi
             done
-            [ "''${#pools[@]}" -gt 0 ] || { echo "ray-install: no rpool or dpool" >&2; return 1; }
+            [ "''${#pools[@]}" -gt 0 ] || { echo "ray-install: no rpool, dpool or boxpool" >&2; return 1; }
             zfs list -H -o name,keylocation -t filesystem -r "''${pools[@]}" | while read -r ds location; do
               case $location in
                 file://*) zfs set keylocation=prompt "$ds" ;;

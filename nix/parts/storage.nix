@@ -10,13 +10,30 @@ let
   lastPassword = "changedSecret3";
   hashFile = "/persist/etc/ray/tester.hash";
 
-  storageModule = dataDisk: {
+  # Each test disk is 4 GiB, so the special vdev is small.
+  fullDisks = {
+    dataDisk = "/dev/vdc";
+    boxDisk = "/dev/vdd";
+    boxSpecialSize = "256M";
+  };
+  oneDisk = {
+    dataDisk = null;
+  };
+  # Shaped as a laptop with a second disk and no box disk.
+  dataOnly = {
+    dataDisk = "/dev/vdc";
+  };
+  boxNoSpecial = {
+    dataDisk = null;
+    boxDisk = "/dev/vdc";
+  };
+
+  storageModule = extraDisks: {
     nixpkgs.hostPlatform = "x86_64-linux";
     ray.storage = {
-      disks = {
+      disks = extraDisks // {
         enable = true;
         systemDisk = "/dev/vdb";
-        inherit dataDisk;
         privateKeyFile = "/tmp/secret.key";
         homeKeyFile = "/tmp/additionalSecret.key";
       };
@@ -27,15 +44,17 @@ let
   };
 
   mkStorageHost =
-    dataDisk:
+    extraDisks:
     inputs.self.lib.mkHost {
       modules = [
         testhostModule
-        (storageModule dataDisk)
+        (storageModule extraDisks)
       ];
     };
-  storagehost = mkStorageHost "/dev/vdc";
-  storagehostOneDisk = mkStorageHost null;
+  storagehost = mkStorageHost fullDisks;
+  storagehostOneDisk = mkStorageHost oneDisk;
+  storagehostDataOnly = mkStorageHost dataOnly;
+  storagehostBoxNoSpecial = mkStorageHost boxNoSpecial;
 in
 {
   flake.nixosConfigurations.storagehost = storagehost;
@@ -65,6 +84,8 @@ in
 
       c = storagehost.config;
       one = storagehostOneDisk.config;
+      dataOnlyCfg = storagehostDataOnly.config;
+      boxNoSpecialCfg = storagehostBoxNoSpecial.config;
       incusUnits = [
         c.systemd.services.incus
         c.systemd.services.incus-startup
@@ -76,6 +97,8 @@ in
     {
       checks.storagehost = c.system.build.toplevel;
       checks.storagehost-one-disk = one.system.build.toplevel;
+      checks.storagehost-data-only = dataOnlyCfg.system.build.toplevel;
+      checks.storagehost-box-no-special = boxNoSpecialCfg.system.build.toplevel;
 
       checks.storage = expectCheck "ray-storage" {
         "root is the rolled back dataset" = c.fileSystems."/".device == "rpool/local/root";
@@ -110,6 +133,31 @@ in
         ) incusUnits;
         "one-disk host has no data pool" = !(one.disko.devices.zpool ? dpool);
         "one-disk host has no shared folder" = !(one.fileSystems ? "/srv/shared");
+        "one-disk host has no box pool" = !(one.disko.devices.zpool ? boxpool);
+        "one-disk host keeps the boxes in a dir pool" =
+          (lib.head one.virtualisation.incus.preseed.storage_pools).driver == "dir";
+        "boxes live on the box pool" =
+          lib.head c.virtualisation.incus.preseed.storage_pools == {
+            name = "default";
+            driver = "zfs";
+            config.source = "boxpool/private/incus";
+          };
+        "box pool puts small blocks on the system disk" =
+          c.disko.devices.zpool.boxpool.mode.topology.special == [
+            {
+              mode = "";
+              members = [ "/dev/disk/by-partlabel/disk-system-special" ];
+            }
+          ]
+          && c.disko.devices.disk.system.content.partitions.special.size == "256M";
+        "the pools trim each week" = c.services.zfs.trim.enable;
+        "data-only host keeps the boxes in a dir pool" =
+          (lib.head dataOnlyCfg.virtualisation.incus.preseed.storage_pools).driver == "dir";
+        "data-only host has no box pool" = !(dataOnlyCfg.disko.devices.zpool ? boxpool);
+        "box pool without a special vdev uses only its disk" =
+          boxNoSpecialCfg.disko.devices.zpool.boxpool.mode == ""
+          && !(boxNoSpecialCfg.disko.devices.disk.system.content.partitions ? special)
+          && !(boxNoSpecialCfg.disko.devices.zpool.boxpool.rootFsOptions ? special_small_blocks);
       };
 
       checks.install-driver = config.vmTests.install.driver;
@@ -127,14 +175,16 @@ in
           name = "ray-install";
           disko-config = {
             networking.hostId = c.networking.hostId;
-            disko.devices = import ../../modules/features/storage/_layout.nix {
-              inherit lib;
-              user = "tester";
-              systemDisk = "/dev/vdb";
-              dataDisk = "/dev/vdc";
-              privateKeyFile = "/tmp/secret.key";
-              homeKeyFile = "/tmp/additionalSecret.key";
-            };
+            disko.devices = import ../../modules/features/storage/_layout.nix (
+              fullDisks
+              // {
+                inherit lib;
+                user = "tester";
+                systemDisk = "/dev/vdb";
+                privateKeyFile = "/tmp/secret.key";
+                homeKeyFile = "/tmp/additionalSecret.key";
+              }
+            );
           };
           extraInstallerConfig = {
             networking.hostId = c.networking.hostId;
@@ -178,7 +228,7 @@ in
           # The last time disko loads keys from the files is before this point.
           postDisko = ''
             machine.succeed("ray-install finish tester 1000")
-            for ds in ["rpool/private", "dpool/private", "rpool/safe/home/tester"]:
+            for ds in ["rpool/private", "dpool/private", "boxpool/private", "rpool/safe/home/tester"]:
                 machine.succeed(f"test $(zfs get -H -o value keylocation {ds}) = prompt")
             machine.succeed("test $(stat -c %u:%g:%a /mnt/home/tester) = 1000:100:700")
             machine.succeed("mkdir -p /mnt${dirOf hashFile} && echo ${userPassword} | mkpasswd -m yescrypt -s > /mnt${hashFile} && chmod 600 /mnt${hashFile}")
@@ -209,6 +259,21 @@ in
             machine.succeed("incus network show incusbr0")
             machine.succeed("echo ${privatePassphrase} | ray-unlock")
 
+            with subtest("the boxes live on the box pool, with small blocks on the system disk"):
+                machine.succeed("test $(zfs get -H -o value keystatus boxpool/private) = available")
+                vdevs = machine.succeed("zpool list -v -H -P boxpool").splitlines()
+                at = [n for n, line in enumerate(vdevs) if line.split()[:1] == ["special"]]
+                assert at, "\n".join(vdevs)
+                special = vdevs[at[0] + 1].split()[0]
+                disk = machine.succeed(f"lsblk -no PKNAME $(readlink -f {special})").strip()
+                # The booted VM names its disks in another order than the installer.
+                system = machine.succeed("lsblk -no PKNAME $(findmnt -no SOURCE /boot)").strip()
+                assert disk == system, f"special vdev {special} is on {disk}, not the system disk {system}"
+                machine.succeed("test $(zfs get -H -o value recordsize boxpool) = 1M")
+                machine.succeed("test $(zfs get -H -o value special_small_blocks boxpool) = 64K")
+                machine.succeed("test \"$(incus storage get default source)\" = boxpool/private/incus")
+                machine.succeed("incus storage show default | grep -qx 'driver: zfs'")
+
             # disko's helper registers the store paths only in the installer, which nixos-install would copy.
             machine.succeed("nix-store --load-db < ${
               pkgs.closureInfo { rootPaths = [ c.home-manager.users.tester.home.activationPackage ]; }
@@ -237,7 +302,13 @@ in
                 raise
 
             # Log out and lock the home again, as after a boot.
-            machine.send_chars("exit\n")
+            # The user manager can hold the home for a while after the shell exits, so end it here.
+            def log_out():
+                machine.send_chars("exit\n")
+                machine.execute("loginctl terminate-user tester")
+                machine.wait_until_fails("pgrep -u tester", timeout=60)
+
+            log_out()
             machine.wait_until_succeeds("zfs unmount rpool/safe/home/tester", timeout=60)
             machine.succeed("zfs unload-key rpool/safe/home/tester")
             # A session without the password, such as SSH, opens it with ray-home-open through sudo.
@@ -305,7 +376,7 @@ in
                 machine.succeed(f"printf '%s\\n%s\\n' ${userPassword} ${newPassword} | {passwd}")
 
             with subtest("a change works while the home is locked, and it stays locked"):
-                machine.send_chars("exit\n")
+                log_out()
                 machine.wait_until_succeeds(f"zfs unmount {home}", timeout=60)
                 machine.succeed(f"zfs unload-key {home}")
                 machine.succeed(f"printf '%s\\n%s\\n' ${newPassword} ${newerPassword} | {passwd}")
@@ -346,6 +417,16 @@ in
                 machine.wait_until_tty_matches("2", "Password: ")
                 machine.send_chars("${lastPassword}\n")
                 machine.wait_until_succeeds("mountpoint -q /home/tester", timeout=60)
+
+            with subtest("a missing box pool does not stop the unlock"):
+                machine.shutdown()
+                machine.start()
+                machine.wait_for_unit("multi-user.target")
+                machine.succeed("zpool export boxpool")
+                rc, out = machine.execute("echo ${privatePassphrase} | ray-unlock 2>&1")
+                assert rc == 0 and "boxpool is missing" in out, out
+                machine.succeed("mountpoint -q /var/lib/incus")
+                machine.succeed("mountpoint -q /srv/shared")
           '';
         };
     };

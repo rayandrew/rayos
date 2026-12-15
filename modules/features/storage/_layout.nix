@@ -4,6 +4,8 @@
   user,
   systemDisk,
   dataDisk,
+  boxDisk ? null,
+  boxSpecialSize ? null,
   privateKeyFile,
   homeKeyFile,
 }:
@@ -54,6 +56,7 @@ let
     };
   };
 
+  hasSpecial = boxDisk != null && boxSpecialSize != null;
 in
 {
   disk = {
@@ -74,6 +77,16 @@ in
             };
           };
           zfs = zfsPartition "rpool";
+        }
+        // lib.optionalAttrs hasSpecial {
+          # The fast part of boxpool: its metadata and small blocks.
+          special = {
+            size = boxSpecialSize;
+            content = {
+              type = "zfs";
+              pool = "boxpool";
+            };
+          };
         };
       };
     };
@@ -85,6 +98,16 @@ in
       content = {
         type = "gpt";
         partitions.zfs = zfsPartition "dpool";
+      };
+    };
+  }
+  // lib.optionalAttrs (boxDisk != null) {
+    box = {
+      type = "disk";
+      device = boxDisk;
+      content = {
+        type = "gpt";
+        partitions.zfs = zfsPartition "boxpool";
       };
     };
   };
@@ -120,5 +143,35 @@ in
         cache = legacyFs "/var/cache/ray";
       };
     };
+  }
+  // lib.optionalAttrs (boxDisk != null) {
+    boxpool =
+      pool
+      // {
+        rootFsOptions =
+          pool.rootFsOptions
+          # Big records keep large files on the slow disk, and small files go to the special vdev.
+          // {
+            recordsize = "1M";
+          }
+          // lib.optionalAttrs hasSpecial {
+            special_small_blocks = "64K";
+          };
+        datasets = {
+          private = encryptedParent privateKeyFile;
+          # Incus makes and mounts the datasets under this one.
+          "private/incus" = {
+            type = "zfs_fs";
+            options.mountpoint = "none";
+          };
+        };
+      }
+      // lib.optionalAttrs hasSpecial {
+        mode.topology = {
+          type = "topology";
+          vdev = [ { members = [ "box" ]; } ];
+          special = [ { members = [ "/dev/disk/by-partlabel/disk-system-special" ]; } ];
+        };
+      };
   };
 }

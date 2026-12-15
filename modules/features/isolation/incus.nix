@@ -1,6 +1,8 @@
 { config, lib, ... }:
 let
   bridge = "incusbr0";
+  inherit (config.ray.storage) disks;
+  onBoxPool = disks.enable && disks.boxDisk != null;
 in
 {
   options.ray.isolation.incus.enable = lib.mkEnableOption "Incus for agent boxes";
@@ -19,12 +21,22 @@ in
             };
           }
         ];
-        # A dir pool works on any disk. A host with ZFS disks adds its own pool.
+        # A dir pool works on any disk. With a box disk, the boxes live on boxpool.
+        # Incus cannot change the driver of a pool it made, so set boxDisk only on a new host.
         storage_pools = [
-          {
-            name = "default";
-            driver = "dir";
-          }
+          (
+            if onBoxPool then
+              {
+                name = "default";
+                driver = "zfs";
+                config.source = "boxpool/private/incus";
+              }
+            else
+              {
+                name = "default";
+                driver = "dir";
+              }
+          )
         ];
         profiles = [
           {
