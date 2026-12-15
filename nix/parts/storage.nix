@@ -302,7 +302,13 @@ in
                 raise
 
             # Log out and lock the home again, as after a boot.
-            machine.send_chars("exit\n")
+            # The user manager can hold the home for a while after the shell exits, so end it here.
+            def log_out():
+                machine.send_chars("exit\n")
+                machine.execute("loginctl terminate-user tester")
+                machine.wait_until_fails("pgrep -u tester", timeout=60)
+
+            log_out()
             machine.wait_until_succeeds("zfs unmount rpool/safe/home/tester", timeout=60)
             machine.succeed("zfs unload-key rpool/safe/home/tester")
             # A session without the password, such as SSH, opens it with ray-home-open through sudo.
@@ -370,7 +376,7 @@ in
                 machine.succeed(f"printf '%s\\n%s\\n' ${userPassword} ${newPassword} | {passwd}")
 
             with subtest("a change works while the home is locked, and it stays locked"):
-                machine.send_chars("exit\n")
+                log_out()
                 machine.wait_until_succeeds(f"zfs unmount {home}", timeout=60)
                 machine.succeed(f"zfs unload-key {home}")
                 machine.succeed(f"printf '%s\\n%s\\n' ${newPassword} ${newerPassword} | {passwd}")
