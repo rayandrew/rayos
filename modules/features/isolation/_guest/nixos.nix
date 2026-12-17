@@ -1,0 +1,46 @@
+# Evaluates the NixOS system of an os.nixos box on the host.
+# The host builds it, imports it as the box's first image and later pushes each new closure.
+{ pkgs, lib }:
+name: cfg:
+import "${pkgs.path}/nixos/lib/eval-config.nix" {
+  system = null;
+  inherit (cfg) specialArgs;
+  modules = [
+    "${pkgs.path}/nixos/modules/virtualisation/lxc-container.nix"
+    {
+      nixpkgs.hostPlatform = lib.mkDefault pkgs.stdenv.hostPlatform.system;
+      networking.hostName = lib.mkDefault name;
+      system.stateVersion = lib.mkDefault lib.trivial.release;
+      # The box has no nesting unless it runs containers, so the Nix build sandbox cannot start.
+      nix.settings.sandbox = lib.mkDefault false;
+      # The same network setup as the NixOS Incus image.
+      networking = {
+        dhcpcd.enable = false;
+        useDHCP = false;
+        useHostResolvConf = false;
+      };
+      systemd.network = {
+        enable = true;
+        networks."50-eth0" = {
+          matchConfig.Name = "eth0";
+          networkConfig.DHCP = "ipv4";
+          linkConfig.RequiredForOnline = "routable";
+        };
+      };
+    }
+    # systemd mounts a fresh /run at boot, so Incus mounts the secrets outside /run and the
+    # guest binds them in before the services start.
+    (lib.mkIf (cfg.secrets != { }) {
+      fileSystems."/run/ray-secrets" = {
+        device = "/.ray-secrets";
+        fsType = "none";
+        options = [
+          "bind"
+          "ro"
+        ];
+      };
+    })
+  ]
+  ++ cfg.modules
+  ++ [ cfg.config ];
+}

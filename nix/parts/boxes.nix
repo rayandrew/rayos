@@ -54,6 +54,91 @@
           }
         ];
       };
+      # The failed assertion messages of a host with these boxes, or the error when the type check throws.
+      failures =
+        boxes: extra:
+        let
+          host = inputs.self.lib.mkHost {
+            modules = [
+              ../../hosts/testhost
+              {
+                nixpkgs.hostPlatform = "x86_64-linux";
+                boot.loader.grub.enable = false;
+                fileSystems."/" = {
+                  device = "/dev/disk/by-label/nixos";
+                  fsType = "ext4";
+                };
+                ray.isolation.incus.enable = true;
+                ray.isolation.boxes = boxes;
+              }
+              extra
+            ];
+          };
+          r = builtins.tryEval (
+            builtins.deepSeq (map (b: b.os) (builtins.attrValues host.config.ray.isolation.boxes)) (
+              map (a: a.message) (builtins.filter (a: !a.assertion) host.config.assertions)
+            )
+          );
+        in
+        if r.success then r.value else [ "type error" ];
+      refused =
+        what: boxes: extra: hint:
+        let
+          f = failures boxes extra;
+        in
+        if builtins.any (m: m == "type error" || pkgs.lib.hasInfix hint m) f then
+          ""
+        else
+          "echo 'not refused: ${what}'; exit 1\n";
+      assertionScript =
+        refused "two os kinds" {
+          x.os = {
+            debian = { };
+            alpine = { };
+          };
+        } { } "type error"
+        + refused "restart=always on devuan" {
+          x.os.devuan.services.s = {
+            command = [ "/bin/true" ];
+            restart = "always";
+          };
+        } { } "sysvinit has no supervisor"
+        + refused "shift on a volume" {
+          x.shares.v = {
+            volume = "v";
+            path = "/v";
+            shift = true;
+          };
+        } { ray.isolation.volumes.v = { }; } "`shift` works only on a host folder"
+        + refused "a share of /etc" {
+          x.shares.e = {
+            source = "/etc";
+            path = "/e";
+          };
+        } { } "is not a folder a box may mount"
+        + refused "a version on pacman" {
+          x.os.arch.packages = [
+            {
+              name = "jq";
+              version = "1";
+            }
+          ];
+        } { } "needs apt, apk or dnf"
+        + refused "docker on alpine" {
+          x.os.alpine.features.docker = true;
+        } { } "need a systemd kind"
+        + refused "old options with os" {
+          x = {
+            os.debian = { };
+            packages = [ "jq" ];
+          };
+        } { } "`os` replaces"
+        + refused "a source with no key" {
+          x.os.debian.sources.s = {
+            uri = "https://example.org";
+            suites = [ "stable" ];
+          };
+        } { } "needs a signing `key`";
       iso = legacy.config.ray.isolation;
       forwarded =
         iso.boxes.agent.cpus == 3
@@ -75,6 +160,68 @@
           "echo 'ray.isolation.agentBox does not forward to boxes.agent'; exit 1"
       );
       checks.boxes-driver = config.vmTests.boxes.driver;
+      checks.box-assertions = pkgs.runCommand "box-assertions" { } (assertionScript + "touch $out");
+      # Builds the bundle of every kind, and checks that each init got its own service file.
+      checks.box-render = pkgs.runCommand "box-render" { } ''
+        m=${config.packages.boxMatrix}
+        expect() {
+          grep -rqF -- "$2" "$m/$1/a/services/web/place" || { echo "$1: no '$2' in the web service"; exit 1; }
+        }
+        expect debian 'ExecStart=/var/lib/ray-box/bin/ray-box-exec /var/lib/ray-box/services/web'
+        expect fedora 'User=agent'
+        expect alpine 'supervisor=supervise-daemon'
+        expect alpine 'checkpath -f -m 0640 -o agent /var/log/ray/web.log'
+        expect void 'exec chpst -u agent /var/lib/ray-box/bin/ray-box-exec'
+        expect devuan 'start-stop-daemon --start'
+        grep -qx 'RAY_MATRIX=1' "$m/debian/a/services/web/own/env"
+        grep -qx '/bin/sleep' "$m/debian/a/services/web/own/argv"
+        touch $out
+      '';
+      # The features step of a systemd kind is the old setup script with new switches.
+      checks.box-features =
+        let
+          host = inputs.self.lib.mkHost {
+            modules = [
+              ../../hosts/testhost
+              {
+                nixpkgs.hostPlatform = "x86_64-linux";
+                boot.loader.grub.enable = false;
+                fileSystems."/" = {
+                  device = "/dev/disk/by-label/nixos";
+                  fsType = "ext4";
+                };
+                ray.isolation.incus.enable = true;
+                ray.isolation.boxes.deb.os.debian.features = {
+                  devTools = true;
+                  docker = true;
+                  t3.enable = true;
+                  codingAgents = [
+                    "claude"
+                    "codex"
+                  ];
+                };
+              }
+            ];
+          };
+          b = host.config.ray.isolation.boxes.deb.bundle;
+        in
+        pkgs.runCommand "box-features" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
+          shellcheck -s bash ${b}/features.sh
+          grep -q 'export RAY_BOX_CONVERGE=1' ${b}/features.sh
+          grep -q 'claude' ${b}/tools.tsv
+          grep -q 'codex' ${b}/tools.tsv
+          touch $out
+        '';
+      checks.box-guest-shellcheck =
+        let
+          g = ../../modules/features/isolation/_guest;
+        in
+        pkgs.runCommand "box-guest-shellcheck" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
+          cd ${g}
+          shellcheck -s sh converge.sh env-exec.sh users.sh pm/*.sh init/*.sh
+          shellcheck -s bash ${./box-matrix.sh}
+          touch $out
+        '';
       # The VM test has no internet, so it cannot run the default setup.
       checks.box-setup =
         pkgs.runCommand "box-setup-shellcheck"
@@ -86,38 +233,65 @@
       vmTests.boxes = pkgs.testers.runNixOSTest {
         name = "ray-boxes";
         nodes = {
-          host = {
-            imports = [ inputs.self.nixosModules.default ];
-            ray = {
-              user.name = "tester";
-              isolation.incus.enable = true;
-              isolation.boxes = {
-                agent = offline // {
-                  userInstalls = offline.userInstalls // {
-                    hello = "echo run >> ~/installs";
+          host =
+            { lib, ... }:
+            {
+              imports = [ inputs.self.nixosModules.default ];
+              ray = {
+                user.name = "tester";
+                isolation.incus.enable = true;
+                isolation.boxes = {
+                  agent = offline // {
+                    userInstalls = offline.userInstalls // {
+                      hello = "echo run >> ~/installs";
+                    };
+                  };
+                  other = offline // {
+                    t3.enable = false;
+                  };
+                  nix = {
+                    cpus = 1;
+                    memory = "1GiB";
+                    tailscale.enable = false;
+                    os.nixos = {
+                      config = {
+                        environment.etc."ray-marker".text = lib.mkDefault "a";
+                        documentation.enable = false;
+                      };
+                      secrets.token = "/run/test-secret";
+                    };
+                    shares.data = {
+                      source = "/srv/share";
+                      path = "/share";
+                    };
                   };
                 };
-                other = offline // {
-                  t3.enable = false;
-                };
               };
+              # A second config of the nix box, for the push, the switch and the rollback.
+              specialisation.changed.configuration = {
+                ray.isolation.boxes.nix.os.nixos.config.environment.etc."ray-marker".text = "b";
+              };
+              systemd.tmpfiles.rules = [
+                "d /srv/share 0755 root root -"
+                "f /srv/share/hello 0644 root root - hi"
+                "f /run/test-secret 0400 root root - s3cret"
+              ];
+              services.openssh.enable = true;
+              # The test framework gives eth1 a LAN address. This one routes to the internet stand-in.
+              networking.interfaces.eth1.ipv4.addresses = [
+                {
+                  address = "198.51.100.2";
+                  prefixLength = 24;
+                }
+              ];
+              virtualisation = {
+                vlans = [ 1 ];
+                memorySize = 4096;
+                cores = 2;
+                diskSize = 16384;
+              };
+              system.stateVersion = "26.11";
             };
-            services.openssh.enable = true;
-            # The test framework gives eth1 a LAN address. This one routes to the internet stand-in.
-            networking.interfaces.eth1.ipv4.addresses = [
-              {
-                address = "198.51.100.2";
-                prefixLength = 24;
-              }
-            ];
-            virtualisation = {
-              vlans = [ 1 ];
-              memorySize = 4096;
-              cores = 2;
-              diskSize = 8192;
-            };
-            system.stateVersion = "26.11";
-          };
           # One machine for two stand-ins: a LAN neighbour and a server on the internet.
           outside = {
             networking.interfaces.eth1.ipv4.addresses = [
@@ -221,6 +395,37 @@
               host.fail(box(f"timeout 5 socat -u /dev/null TCP6:[{ll}%eth0]:2222"))
               # No IPv6 address on the bridge means no IPv6 path from a box to the host.
               host.fail("ip -6 addr show raybox0 | grep -q inet6")
+
+          def nix_box(cmd):
+              return host.succeed(f"incus exec nix -- /run/current-system/sw/bin/sh -c '{cmd}'").strip()
+
+          with subtest("an os.nixos box runs its own system, with a secret and a read-only share"):
+              host.succeed("systemctl restart --wait ray-nix-box.service")
+              assert nix_box("cat /etc/ray-marker") == "a"
+              assert nix_box("cat /run/ray-secrets/token") == "s3cret"
+              assert nix_box("stat -c %U /run/ray-secrets/token") == "root"
+              assert nix_box("cat /share/hello") == "hi"
+              host.fail("incus exec nix -- /run/current-system/sw/bin/touch /share/x")
+              host.fail("incus exec nix -- /run/current-system/sw/bin/touch /run/ray-secrets/x")
+              # No Docker in the box, so no nesting.
+              host.fail("incus config show nix --expanded | grep -q 'security.nesting'")
+              nix_box("touch /var/lib/keep")
+
+          with subtest("rebuild of an os.nixos box gives a fresh root and keeps /var/lib"):
+              nix_box("touch /root/gone")
+              host.succeed("ray-box rebuild nix")
+              host.wait_until_succeeds("systemctl show -P ActiveState ray-nix-box.service | grep -qx inactive", timeout=600)
+              nix_box("test -e /var/lib/keep")
+              nix_box("test ! -e /root/gone")
+              assert nix_box("cat /run/ray-secrets/token") == "s3cret"
+
+          with subtest("a changed os.nixos config is pushed and switched, and rollback goes back"):
+              host.succeed("/run/current-system/specialisation/changed/bin/switch-to-configuration test")
+              host.wait_until_succeeds("test $(incus exec nix -- /run/current-system/sw/bin/cat /etc/ray-marker) = b", timeout=600)
+              # The switch holds a lock in the box until the host service ends.
+              host.wait_until_succeeds("systemctl show -P ActiveState ray-nix-box.service | grep -qx inactive", timeout=600)
+              host.succeed("ray-box rollback nix")
+              assert nix_box("cat /etc/ray-marker") == "a"
         '';
       };
     };
