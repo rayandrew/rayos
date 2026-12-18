@@ -28,11 +28,10 @@ init_svc_ensure() {
 
 # The supervisor writes its own files into the service folder, so the folder goes as a whole.
 init_svc_remove() {
-  if [ -L "/var/service/ray-$1" ]; then
-    sv down "/var/service/ray-$1" >/dev/null 2>&1 || true
-    sv exit "/var/service/ray-$1" >/dev/null 2>&1 || true
-    rm -f "/var/service/ray-$1" || return 1
-  fi
+  # Unlink first, so runsvdir does not start a new supervisor after sv exit.
+  rm -f "/var/service/ray-$1" || return 1
+  sv down "/etc/sv/ray-$1" >/dev/null 2>&1 || true
+  sv exit "/etc/sv/ray-$1" >/dev/null 2>&1 || true
   # Wait for the supervisor to exit, or it writes into the folder while rm runs.
   i=0
   while sv status "/etc/sv/ray-$1" >/dev/null 2>&1; do
