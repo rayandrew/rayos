@@ -18,8 +18,9 @@ import "${pkgs.path}/nixos/lib/eval-config.nix" {
       # service. systemd falls back to a plain credentials folder in the box, so keep them.
       nixpkgs.overlays = [
         # Only the generator changes, so distrobuilder itself is not built again.
-        (_: prev: {
-          distrobuilder = prev.distrobuilder // {
+        (
+          _: prev:
+          let
             generator = prev.distrobuilder.generator.overrideAttrs (gen: {
               # The ImportCredential= pattern also takes the line for privileged boxes.
               postPatch = (gen.postPatch or "") + ''
@@ -30,8 +31,16 @@ import "${pkgs.path}/nixos/lib/eval-config.nix" {
                 fi
               '';
             });
-          };
-        })
+          in
+          {
+            distrobuilder = prev.distrobuilder // {
+              inherit generator;
+              passthru = prev.distrobuilder.passthru // {
+                inherit generator;
+              };
+            };
+          }
+        )
       ];
       networking.hostName = lib.mkDefault name;
       system.stateVersion = lib.mkDefault lib.trivial.release;
