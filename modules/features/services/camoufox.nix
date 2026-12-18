@@ -89,7 +89,7 @@ let
 
   startViewer = pkgs.writeShellScript "camoufox-viewer" ''
     set -eu
-    test -n "$(cat "$CREDENTIALS_DIRECTORY/password")"
+    head -n 1 "$CREDENTIALS_DIRECTORY/password" | grep -q "[^[:space:]]"
     ${pkgs.x11vnc}/bin/x11vnc -display ${display} -localhost -rfbport ${toString vncPort} \
       -forever -shared -noxdamage -passwdfile "$CREDENTIALS_DIRECTORY/password" &
     ${pkgs.python3Packages.websockify}/bin/websockify --web ${pkgs.novnc}/share/webapps/novnc \
@@ -307,14 +307,14 @@ in
         # Started means listening, so a unit ordered after this one can connect.
         ExecStartPost = pkgs.writeShellScript "camoufox-mcp-ready" ''
           for _ in $(seq 120); do
-            (exec 3<>/dev/tcp/${
-              if cfg.mcp.host == "0.0.0.0" then
+            ${pkgs.coreutils}/bin/timeout 5 ${pkgs.bash}/bin/bash -c 'exec 3<>/dev/tcp/${
+              if cfg.mcp.host == "0.0.0.0" || cfg.mcp.host == "localhost" then
                 "127.0.0.1"
               else if cfg.mcp.host == "::" then
                 "::1"
               else
                 cfg.mcp.host
-            }/${toString cfg.mcp.port}) 2>/dev/null && exit 0
+            }/${toString cfg.mcp.port}' 2>/dev/null && exit 0
             sleep 1
           done
           exit 1

@@ -176,7 +176,7 @@ in
         # Started means healthy, so a unit ordered after this one finds the API answering.
         ExecStartPost = pkgs.writeShellScript "hindsight-ready" ''
           for _ in $(seq 300); do
-            ${pkgs.curl}/bin/curl -fsS -o /dev/null http://${readyHost}:${toString cfg.port}/health && exit 0
+            ${pkgs.curl}/bin/curl -fsg --max-time 5 -o /dev/null "http://${readyHost}:${toString cfg.port}/health" && exit 0
             sleep 1
           done
           exit 1
