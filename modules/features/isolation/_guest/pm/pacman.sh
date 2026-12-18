@@ -72,10 +72,11 @@ pm_source_add() {
     fpr=$(gpg --with-colons --show-keys "$2/key" | awk -F: '$1 == "fpr" { print $10; exit }')
   fi
   [ -n "$fpr" ] || return 1
+  # Only a key that rayos added goes when the source goes.
   if ! pacman-key --list-keys "$fpr" >/dev/null 2>&1; then
     pacman-key --add "$2/key" && pacman-key --lsign-key "$fpr" || return 1
+    printf '%s\n' "$fpr" >"$S/pacman-key-$1" || return 1
   fi
-  printf '%s\n' "$fpr" >"$S/pacman-key-$1" || return 1
   printf '[%s]\nSigLevel = Required\nServer = %s\n' "$1" "$s_uri" |
     write_source "/etc/pacman.d/ray-repo-$1.conf" || return 1
   grep -qxF "Include = /etc/pacman.d/ray-repo-$1.conf" /etc/pacman.conf && return 0

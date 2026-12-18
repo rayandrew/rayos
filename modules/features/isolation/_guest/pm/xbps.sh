@@ -54,8 +54,14 @@ pm_unhold() {
 # xbps takes a repository key that is already in its key folder with no question.
 pm_source_add() {
   read_meta "$2" || return 1
-  write_source "/var/db/xbps/keys/$s_keyname" <"$2/key" || return 1
-  printf '%s\n' "$s_keyname" >"$S/xbps-key-$1" || return 1
+  k=/var/db/xbps/keys/$s_keyname
+  # A key that was there before rayos, such as Void's own, stays when the source goes.
+  if [ -e "$k" ] && [ ! -s "$S/xbps-key-$1" ]; then
+    [ "$(sum "$k")" = "$(sum "$2/key")" ] || return 1
+  else
+    write_source "$k" <"$2/key" || return 1
+    printf '%s\n' "$s_keyname" >"$S/xbps-key-$1" || return 1
+  fi
   printf 'repository=%s\n' "$s_uri" | write_source "/etc/xbps.d/ray-$1.conf"
 }
 
