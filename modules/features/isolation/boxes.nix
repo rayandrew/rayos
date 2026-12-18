@@ -102,9 +102,23 @@ let
         prune
         groups
         users
-        files
         tools
         ;
+      files = {
+        # Login shells find what user installs put in ~/.local/bin, such as the coding agents.
+        "/etc/profile.d/ray-box.sh" = {
+          text = ''
+            case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH=$HOME/.local/bin:$PATH ;; esac
+          '';
+          source = null;
+          mode = "0644";
+          user = "root";
+          group = "root";
+          # A box that ran the old setup script already has this file.
+          replaceExisting = true;
+        };
+      }
+      // c.files;
       packages =
         c.packages
         ++ map (n: {
@@ -165,7 +179,7 @@ let
       }
     else if kind == "nixos" then
       let
-        sys = evalNixos name c;
+        sys = evalNixos name box.tailscale.enable c;
         v = sys.config.virtualisation;
       in
       {
@@ -578,7 +592,8 @@ let
       ''
     else if r.kind == "nixos" then
       ''
-        if [ "$(incus exec ${name} -- ${sw}/readlink -f /nix/var/nix/profiles/system)" != ${top} ]; then
+        # The mark, not the profile, so a failed switch runs again and a rollback holds until the config changes.
+        if [ "$(incus config get ${name} user.ray.setup-hash)" != ${top} ]; then
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           nix-store --query --requisites ${top} >"$work/all"
@@ -591,6 +606,7 @@ let
           fi
           incus exec ${name} -- ${sw}/nix-env -p /nix/var/nix/profiles/system --set ${top}
           incus exec ${name} -- ${top}/bin/switch-to-configuration switch
+          incus config set ${name} user.ray.setup-hash=${top}
         fi
       ''
     else
@@ -622,6 +638,7 @@ let
       path = [
         incus
         pkgs.coreutils
+        pkgs.findutils
         pkgs.gnugrep
       ]
       ++ lib.optional (r.kind == "nixos") config.nix.package;
@@ -657,6 +674,11 @@ let
               || incus storage volume show default ${volumeName v} >/dev/null
           ''
         ) volumes}
+        ${lib.optionalString (r.secrets or { } != { }) ''
+          # Incus checks that the folder exists when the profile or the box gets it. The files come after.
+          install -d -m 0755 /run/ray-box/${name}
+          install -d -m 0500 /run/ray-box/${name}/secrets
+        ''}
         incus profile show ray-${name} >/dev/null 2>&1 || incus profile create ray-${name}
         incus profile edit ray-${name} < ${profileJson name box r}
         # The one ACL of the single agent box, before each box had its own. It fails while in use.
@@ -666,11 +688,6 @@ let
           if ! incus info ${name} >/dev/null 2>&1; then
             ${nixosImage name r}
           fi
-        ''}
-        ${lib.optionalString (r.secrets or { } != { }) ''
-          # Incus checks that the folder exists when it creates the box. The files come after.
-          install -d -m 0755 /run/ray-box/${name}
-          install -d -m 0500 /run/ray-box/${name}/secrets
         ''}
         # The first image download waits for the network here, not in boot or ray-unlock.
         for _ in $(seq 30); do
@@ -691,6 +708,8 @@ let
             exit 1
           fi
           install -d -m 0500 -o "$owner" -g "$owner" /run/ray-box/${name}/secrets
+          # Empty the folder in place, because the running box holds a mount of this folder.
+          find /run/ray-box/${name}/secrets -mindepth 1 -delete
           ${lib.concatStrings (
             lib.mapAttrsToList (s: src: ''
               install -m 0400 -o "$owner" -g "$owner" ${esc src} /run/ray-box/${name}/secrets/${s}
@@ -868,6 +887,18 @@ let
     "/sys"
     "/var/lib/incus"
   ];
+  # Guest mounts and folders of rayos that a share must not cover.
+  ownedPaths = [
+    "/var/lib/ray-box"
+    "/.ray-secrets"
+    "/run/ray-secrets"
+    "/nix"
+  ];
+  reservedPaths = [
+    "/home"
+    "/var/lib"
+  ]
+  ++ ownedPaths;
   safeSource =
     src:
     let
@@ -875,7 +906,9 @@ let
     in
     s != ""
     && lib.hasPrefix "/" src
+    && !(lib.hasInfix "//" src)
     && !(lib.hasInfix "/../" "${s}/")
+    && !(lib.hasInfix "/./" "${s}/")
     && lib.all (d: !(d == s || lib.hasPrefix "${s}/" d || lib.hasPrefix "${d}/" s)) dangerous;
 
   namePat = "[a-z_][a-z0-9_-]*";
@@ -934,6 +967,38 @@ let
         ) (lib.attrValues c.services))
         "a service command starts with an absolute path, and no argument or environment value has a line break or a tab."
       )
+      (check (lib.all noBreak (
+        lib.concatMap (p: lib.optional (p.version != null) p.version) c.packages
+        ++ lib.concatMap (
+          u:
+          [ u.shell ]
+          ++ u.extraGroups
+          ++ lib.filter (x: x != null) [
+            u.group
+            u.home
+          ]
+        ) (lib.attrValues c.users)
+        ++ lib.concatMap (f: [
+          f.user
+          f.group
+        ]) (lib.attrValues c.files)
+        ++ lib.concatMap (
+          s:
+          [ s.user ]
+          ++ lib.filter (x: x != null) [
+            s.group
+            s.environmentFile
+            s.workingDirectory
+          ]
+        ) (lib.attrValues c.services)
+        ++ lib.concatMap (s: [ s.uri ] ++ s.suites ++ s.components ++ lib.optional (s.tag != null) s.tag) (
+          lib.attrValues c.sources
+        )
+        ++ lib.mapAttrsToList (_: t: t.user) c.tools
+      )) "a version, user, group, shell, path or source field has a line break or a tab.")
+      (check (lib.all (u: u.home == null || !(lib.hasInfix "'" u.home)) (
+        lib.attrValues c.users
+      )) "a user home has a single quote.")
       (check (lib.all (matches namePat) (
         [ c.user ] ++ lib.attrNames c.users ++ lib.attrNames c.groups
       )) "a user or group name needs a lowercase login name.")
@@ -1108,6 +1173,15 @@ in
                     && !(lib.hasInfix "/../" "${s.path}/")
                     && matches "[a-z0-9][a-z0-9_-]*" sn;
                   message = "${sat}: `path` is absolute and not /, and a share name needs lowercase letters, digits, dashes and underscores.";
+                }
+                {
+                  assertion =
+                    let
+                      p = lib.removeSuffix "/" s.path;
+                    in
+                    lib.all (r: !(r == p || lib.hasPrefix "${p}/" r)) reservedPaths
+                    && lib.all (r: !(lib.hasPrefix "${r}/" p)) ownedPaths;
+                  message = "${sat}: `path` would hide a folder that the box needs: ${lib.concatStringsSep ", " reservedPaths}.";
                 }
               ]
             ) box.shares

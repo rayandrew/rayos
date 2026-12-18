@@ -22,7 +22,8 @@ pm_install() {
     set -- "$@" "$s"
   done
   shift "$n"
-  apt-get install -y --no-install-recommends "$@"
+  # A pinned version below the one that is there is a downgrade.
+  apt-get install -y --allow-downgrades --no-install-recommends "$@"
 }
 
 pm_mark_explicit() {

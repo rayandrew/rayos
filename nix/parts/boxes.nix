@@ -116,6 +116,26 @@
             path = "/e";
           };
         } { } "is not a folder a box may mount"
+        + refused "a share of //etc" {
+          x.shares.e = {
+            source = "//etc";
+            path = "/e";
+          };
+        } { } "is not a folder a box may mount"
+        + refused "a share over /home" {
+          x.shares.h = {
+            source = "/srv/h";
+            path = "/home";
+          };
+        } { } "would hide a folder"
+        + refused "a tab in a package version" {
+          x.os.debian.packages = [
+            {
+              name = "jq";
+              version = "1\t2";
+            }
+          ];
+        } { } "has a line break or a tab"
         + refused "a version on pacman" {
           x.os.arch.packages = [
             {

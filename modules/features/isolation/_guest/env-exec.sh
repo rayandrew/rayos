@@ -11,6 +11,13 @@ load_env() {
     case $line in
       '' | '#'*) continue ;;
     esac
+    case $line in
+      *=*) ;;
+      *)
+        echo "ray-box-exec: bad line in $2, it has no =" >&2
+        exit 1
+        ;;
+    esac
     key=${line%%=*}
     case $key in
       '' | [0-9]* | *[!A-Za-z0-9_]*)
@@ -22,10 +29,9 @@ load_env() {
   done <"$1"
 }
 
-if [ -z "${HOME-}" ]; then
-  HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
-  export HOME
-fi
+# Always, because some inits keep root's HOME after they switch the user.
+HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
+export HOME
 [ -s "$dir/env" ] && load_env "$dir/env" "the service environment"
 if [ -s "$dir/envfile" ]; then
   IFS= read -r envfile <"$dir/envfile"

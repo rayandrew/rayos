@@ -49,6 +49,19 @@ held() {
     *) return 1 ;;
   esac
 }
+# Is a process with this command line running?
+running() {
+  gsh 'for p in /proc/[0-9]*; do
+    case "$(tr "\0" " " <"$p/cmdline" 2>/dev/null)" in "$1"*) exit 0 ;; esac
+  done; exit 1' "$1"
+}
+wait_running() {
+  for _ in $(seq 30); do
+    running "$1" && return 0
+    sleep 1
+  done
+  return 1
+}
 # The pid of the web service, or nothing.
 web_pid() {
   gsh 'for p in /proc/[0-9]*; do
@@ -109,7 +122,9 @@ if [ -z "${KEEP-}" ]; then
   trap 'incus delete --force "$n" >/dev/null 2>&1 || true' EXIT
 fi
 step "launch $image"
-incus launch "$image" "$n"
+incus init "$image" "$n"
+incus config device add "$n" tun unix-char path=/dev/net/tun >/dev/null
+incus start "$n"
 wait_boot
 
 # Things that were there before rayos.
@@ -136,6 +151,9 @@ bx su -l -s /bin/sh "$u" -c 'sudo -n true' || fail "$u has no sudo"
 [ "$(bx cat "/home/$u/hello")" = hi ] || fail "the hello tool did not run as $u"
 if [ "$pm" = apt ]; then
   bx test -e /etc/apt/sources.list.d/ray-tailscale.sources || fail "the apt source is missing"
+fi
+if [ "$init" != systemd ]; then
+  wait_running /usr/sbin/tailscaled || fail "tailscaled does not run"
 fi
 wait_web || fail "the web service does not run"
 pid=$(web_pid)
@@ -188,6 +206,7 @@ bx id "$u" >/dev/null || fail "the login user is gone"
 bx test ! -e "$(unit_file)" || fail "the web unit file is still there"
 sleep 2
 [ -z "$(web_pid)" ] || fail "the web service still runs"
+if running /usr/sbin/tailscaled; then fail "tailscaled still runs"; fi
 if [ "$pm" = apt ]; then
   bx test ! -e /etc/apt/sources.list.d/ray-tailscale.sources || fail "the apt source is still there"
 fi

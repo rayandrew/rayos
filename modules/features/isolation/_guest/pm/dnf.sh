@@ -37,7 +37,7 @@ pm_remove() {
 
 # Both use the version lock. A pin locks one version, a hold locks the one that is there.
 pm_pin() {
-  dnf -y versionlock delete "$1" >/dev/null 2>&1
+  dnf -y versionlock delete "$1" >/dev/null 2>&1 || true
   dnf -y versionlock add "$1-$2" >/dev/null
 }
 pm_unpin() {

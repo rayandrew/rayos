@@ -1,7 +1,7 @@
 # Evaluates the NixOS system of an os.nixos box on the host.
 # The host builds it, imports it as the box's first image and later pushes each new closure.
 { pkgs, lib }:
-name: cfg:
+name: tailscale: cfg:
 import "${pkgs.path}/nixos/lib/eval-config.nix" {
   system = null;
   inherit (cfg) specialArgs;
@@ -28,6 +28,8 @@ import "${pkgs.path}/nixos/lib/eval-config.nix" {
         };
       };
     }
+    # Its state stays on the /var/lib volume, so a rebuild keeps the same node.
+    { services.tailscale.enable = lib.mkDefault tailscale; }
     # systemd mounts a fresh /run at boot, so Incus mounts the secrets outside /run and the
     # guest binds them in before the services start.
     (lib.mkIf (cfg.secrets != { }) {

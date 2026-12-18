@@ -70,11 +70,12 @@ for f in sources packages groups users files services features; do
 done
 
 # Column $2 of the line in file $3 whose first column is $1.
+# The key goes through the environment, because awk -v reads backslashes as escapes.
 field() {
-  awk -F '\t' -v k="$1" -v c="$2" '$1 == k { print $c; exit }' "$3"
+  k=$1 c=$2 awk -F '\t' '$1 == ENVIRON["k"] { print $ENVIRON["c"]; exit }' "$3"
 }
 has() {
-  awk -F '\t' -v k="$1" '$1 == k { f = 1 } END { exit !f }' "$2"
+  k=$1 awk -F '\t' '$1 == ENVIRON["k"] { f = 1 } END { exit !f }' "$2"
 }
 sum() {
   sha256sum "$1" | cut -d' ' -f1
@@ -85,10 +86,10 @@ put() {
   src=$1 dest=$2 mode=$3 owner=$4
   mkdir -p "$(dirname "$dest")"
   tmp=$dest.ray-box.$$
-  cp "$src" "$tmp"
-  chmod "$mode" "$tmp"
-  chown "$owner" "$tmp"
-  mv -f "$tmp" "$dest"
+  if ! { cp "$src" "$tmp" && chmod "$mode" "$tmp" && chown "$owner" "$tmp" && mv -f "$tmp" "$dest"; }; then
+    rm -f "$tmp"
+    return 1
+  fi
 }
 
 # Writes stdin to DEST with MODE when it differs. A change asks for a package list refresh
@@ -114,16 +115,24 @@ converge_sources() {
   for d in "$B"/sources/*/; do
     [ -d "$d" ] || continue
     n=$(basename "$d")
-    pm_source_add "$n" "$d" || {
+    if pm_source_add "$n" "$d"; then
+      printf '%s\n' "$n" >>"$next"
+    else
       fail "source $n failed"
-      continue
-    }
-    printf '%s\n' "$n" >>"$next"
+      # Keep the old record, so the source is not taken for a removed one.
+      if has "$n" "$S/sources.tsv"; then printf '%s\n' "$n" >>"$next"; fi
+    fi
   done
   while IFS="$tab" read -r n _; do
     [ -n "$n" ] || continue
     has "$n" "$next" && continue
-    if pm_source_remove "$n"; then : >"$S/refresh"; else fail "removing source $n failed"; fi
+    [ -d "$B/sources/$n" ] && continue
+    if pm_source_remove "$n"; then
+      : >"$S/refresh"
+    else
+      fail "removing source $n failed"
+      printf '%s\n' "$n" >>"$next"
+    fi
   done <"$S/sources.tsv"
   mv -f "$next" "$S/sources.tsv"
 }
@@ -160,8 +169,9 @@ converge_packages() {
     pv=$(field "$n" 3 "$S/packages.tsv")
     ph=$(field "$n" 4 "$S/packages.tsv")
     if [ -n "$pv" ] && [ "$pv" != - ] && [ "$pv" != "$v" ]; then pm_unpin "$n" || fail "unpin $n failed"; fi
-    if [ "$v" != - ]; then pm_pin "$n" "$v" || fail "pin $n failed"; fi
+    # Before the pin, because dnf keeps both in one version lock.
     if [ "$ph" = 1 ] && [ "$h" != 1 ]; then pm_unhold "$n" || fail "unhold $n failed"; fi
+    if [ "$v" != - ]; then pm_pin "$n" "$v" || fail "pin $n failed"; fi
   done <"$next"
 
   if [ -s "$want" ] || [ -e "$S/refresh" ]; then
@@ -176,27 +186,51 @@ converge_packages() {
     pm_install $(cat "$want") || fail "package install failed"
     IFS=$old_ifs
   fi
-  # shellcheck disable=SC2046
-  pm_mark_explicit $(cut -f1 "$next") || fail "marking packages failed"
+  there=
+  while IFS="$tab" read -r n _; do
+    [ -n "$n" ] || continue
+    if pm_installed "$n"; then there="$there $n"; fi
+  done <"$next"
+  # shellcheck disable=SC2086
+  pm_mark_explicit $there || fail "marking packages failed"
   while IFS="$tab" read -r n _ _ h; do
     [ -n "$n" ] || continue
     if [ "$h" = 1 ]; then pm_hold "$n" || fail "hold $n failed"; fi
   done <"$next"
 
   # Packages that left the list: drop their pin and hold, and on prune remove the owned ones.
+  # A record whose step failed stays in the state, so the next run tries again.
+  keep=$S/packages.keep
+  pruning=$S/packages.pruning
+  : >"$keep"
+  : >"$pruning"
   prune=
   while IFS="$tab" read -r n owned v h; do
     [ -n "$n" ] || continue
     has "$n" "$next" && continue
-    if [ "$v" != - ]; then pm_unpin "$n" || fail "unpin $n failed"; fi
-    if [ "$h" = 1 ]; then pm_unhold "$n" || fail "unhold $n failed"; fi
-    if [ "$owned" = 1 ] && [ "$PRUNE" = 1 ] && pm_installed "$n"; then prune="$prune $n"; fi
+    if [ "$v" != - ]; then
+      if pm_unpin "$n"; then v=-; else fail "unpin $n failed"; fi
+    fi
+    if [ "$h" = 1 ]; then
+      if pm_unhold "$n"; then h=0; else fail "unhold $n failed"; fi
+    fi
+    rec=$(printf '%s\t%s\t%s\t%s' "$n" "$owned" "$v" "$h")
+    if [ "$owned" = 1 ] && [ "$PRUNE" = 1 ] && pm_installed "$n"; then
+      prune="$prune $n"
+      printf '%s\n' "$rec" >>"$pruning"
+    elif [ "$v" != - ] || [ "$h" = 1 ]; then
+      printf '%s\n' "$rec" >>"$keep"
+    fi
   done <"$S/packages.tsv"
   if [ -n "$prune" ]; then
     # shellcheck disable=SC2086
-    pm_remove $prune || fail "removing$prune failed"
+    if ! pm_remove $prune; then
+      fail "removing$prune failed"
+      cat "$pruning" >>"$keep"
+    fi
   fi
-  rm -f "$want"
+  cat "$keep" >>"$next"
+  rm -f "$want" "$keep" "$pruning"
   mv -f "$next" "$S/packages.tsv"
 }
 
@@ -275,13 +309,22 @@ converge_files() {
           continue
         fi
         backup=$S/backup/$(printf '%s' "$path" | sha256sum | cut -d' ' -f1)
-        cp -p "$path" "$backup"
+        cp -p "$path" "$backup" || {
+          fail "$path cannot be kept as a backup, so rayos leaves it"
+          continue
+        }
       fi
     fi
     if [ "$(sum "$path" 2>/dev/null || echo -)" != "$want" ] ||
       [ "$(stat -c '%a %U %G' "$path")" != "$(printf '%o' "0$mode") $user $group" ]; then
       put "$src" "$path" "$mode" "$user:$group" || {
         fail "writing $path failed"
+        # Keep the old record and its backup, so the next run tries again.
+        if has "$path" "$S/files.tsv"; then
+          printf '%s\t%s\t%s\n' "$path" "$(field "$path" 2 "$S/files.tsv")" "$backup" >>"$next"
+        elif [ "$backup" != - ]; then
+          printf '%s\t-\t%s\n' "$path" "$backup" >>"$next"
+        fi
         continue
       }
     fi
@@ -326,18 +369,38 @@ converge_services() {
     fi
     # Also with the same hash, so the daily check puts back an edited or deleted unit.
     ok=1
+    owns=$S/services/$n.next
+    : >"$owns"
     while IFS="$tab" read -r payload dest mode; do
       [ -n "$payload" ] || continue
-      [ "$(sum "$dest" 2>/dev/null || echo -)" = "$payload" ] && continue
-      if [ -e "$dest" ] && ! grep -qxF "$dest" "$S/services/$n" 2>/dev/null; then
+      mine=0
+      grep -qxF "$dest" "$S/services/$n" 2>/dev/null && mine=1
+      if [ "$(sum "$dest" 2>/dev/null || echo -)" = "$payload" ]; then
+        [ "$mine" = 0 ] || printf '%s\n' "$dest" >>"$owns"
+        continue
+      fi
+      if [ -e "$dest" ] && [ "$mine" = 0 ]; then
         fail "service $n: $dest exists and rayos did not write it"
         ok=0
         continue
       fi
-      put "$d/place/$payload" "$dest" "$mode" root:root || ok=0
+      if put "$d/place/$payload" "$dest" "$mode" root:root; then
+        printf '%s\n' "$dest" >>"$owns"
+      else
+        ok=0
+        [ "$mine" = 0 ] || printf '%s\n' "$dest" >>"$owns"
+      fi
       changed=1
     done <"$d/place.tsv"
-    cut -f2 "$d/place.tsv" >"$S/services/$n"
+    if [ -e "$S/services/$n" ]; then
+      while IFS= read -r dest; do
+        cut -f2 "$d/place.tsv" | grep -qxF "$dest" || {
+          rm -f "$dest"
+          changed=1
+        }
+      done <"$S/services/$n"
+    fi
+    mv -f "$owns" "$S/services/$n"
     if [ "$ok" = 1 ]; then
       printf '%s\t%s\t%s\n' "$n" "$hash" "$restart" >>"$next"
     elif [ -n "$old" ]; then
@@ -346,14 +409,23 @@ converge_services() {
     fi
   done <"$B/services.tsv"
   [ "$changed" = 0 ] || init_reload || fail "init reload failed"
+  started=$S/services.started
+  : >"$started"
   while IFS="$tab" read -r n hash restart; do
     [ -n "$n" ] || continue
-    if [ "$(field "$n" 2 "$S/services.tsv")" != "$hash" ]; then
-      init_svc_start "$n" || fail "service $n did not start"
+    old=$(field "$n" 2 "$S/services.tsv")
+    if [ "$old" != "$hash" ]; then
+      if ! init_svc_start "$n"; then
+        fail "service $n did not start"
+        # Keep the old hash, so the next run starts it again.
+        hash=${old:--}
+      fi
     else
       init_svc_ensure "$n" "$restart" || fail "service $n is not running"
     fi
+    printf '%s\t%s\t%s\n' "$n" "$hash" "$restart" >>"$started"
   done <"$next"
+  mv -f "$started" "$next"
   # Services that left the set: stop, disable and remove their files.
   removed=0
   while IFS="$tab" read -r n _; do
@@ -397,11 +469,11 @@ converge_tools() {
     }
     state=$home/.local/state/ray-box
     [ "$(cat "$state/$n" 2>/dev/null)" = "$hash" ] && continue
-    script=/tmp/ray-box-tool-$n.sh
+    script=$(mktemp /tmp/ray-box-tool.XXXXXX)
     cp "$B/tools/$n.sh" "$script"
     chmod 0644 "$script"
     if as_user "$user" "bash -euo pipefail $script"; then
-      as_user "$user" "mkdir -p $state && printf '%s\n' $hash >$state/$n" ||
+      as_user "$user" "mkdir -p '$state' && printf '%s\n' $hash >'$state/$n'" ||
         fail "tool $n: no marker, it runs again next time"
     else
       fail "tool $n failed"

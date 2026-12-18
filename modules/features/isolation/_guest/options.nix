@@ -6,10 +6,11 @@ let
   kinds = import ./kinds.nix;
 
   # A path that exists only at run time, so a secret never lands in the Nix store.
-  runtimePath = types.strMatching "/[^\n]*" // {
-    description = "absolute path outside the Nix store";
-    check = p: types.str.check p && lib.hasPrefix "/" p && !(lib.hasPrefix builtins.storeDir p);
-  };
+  runtimePath =
+    types.addCheck (types.strMatching "/[^\n\t]*") (p: !(lib.hasPrefix builtins.storeDir p))
+    // {
+      description = "absolute path outside the Nix store";
+    };
 
   package = types.coercedTo types.str (name: { inherit name; }) (
     types.submodule {
@@ -273,6 +274,7 @@ let
           groups = mkOption {
             type = types.attrsOf group;
             default = { };
+            description = "A group that leaves the set stays, because files may still belong to it.";
           };
           users = mkOption {
             type = types.attrsOf (user k.shell);
@@ -292,7 +294,7 @@ let
           tools = mkOption {
             type = types.attrsOf (tool config.user);
             default = { };
-            description = "Install scripts, such as for tools that only ship a curl installer.";
+            description = "Install scripts, such as for tools that only ship a curl installer. A tool that leaves the set stays installed.";
           };
           features = {
             devTools = mkOption {

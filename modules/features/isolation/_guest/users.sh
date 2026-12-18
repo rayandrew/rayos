@@ -29,7 +29,7 @@ u_user_add() {
 # u_user_update NAME EXTRA SHELL: rayos sets the shell and adds groups. It never takes a group away.
 u_user_update() {
   set -- "$1" "$2" "$3"
-  usermod -s "$3" "$1"
+  usermod -s "$3" "$1" || return 1
   [ "$2" = - ] || usermod -a -G "$2" "$1"
 }
 

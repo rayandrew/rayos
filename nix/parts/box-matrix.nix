@@ -34,7 +34,8 @@
         };
       };
       a = kind: k: {
-        tailscale.enable = false;
+        # The kinds with no systemd get Tailscale as a package and a service of converge.
+        tailscale.enable = k.init != "systemd";
         os.${kind} = {
           packages = [
             (jq k)
