@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  rayInputs,
   ...
 }:
 let
@@ -19,7 +20,10 @@ let
   guestTypes = import ./_guest/options.nix { inherit lib; };
   inherit (guestTypes) kinds;
   render = import ./_guest/render.nix { inherit pkgs lib; };
-  evalNixos = import ./_guest/nixos.nix { inherit pkgs lib; };
+  evalNixos = import ./_guest/nixos.nix {
+    inherit pkgs lib;
+    servicesModule = rayInputs.self.nixosModules.services;
+  };
 
   kindOf = box: if box.os == null then null else lib.head (lib.attrNames box.os);
   volumeName = v: "ray-vol-${v}";

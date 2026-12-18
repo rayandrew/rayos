@@ -13,6 +13,9 @@ smoke:
 boxes:
     nix build .#vmTests.boxes -L
 
+services:
+    nix build .#vmTests.hermes .#vmTests.hindsight .#vmTests.bot-host .#vmTests.camoufox -L
+
 # Converges one OS kind in a real Incus box. Needs incus and the internet.
 box-matrix kind:
     nix build .#boxMatrix -o result-matrix

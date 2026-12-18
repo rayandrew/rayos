@@ -1,12 +1,17 @@
 # Evaluates the NixOS system of an os.nixos box on the host.
 # The host builds it, imports it as the box's first image and later pushes each new closure.
-{ pkgs, lib }:
+{
+  pkgs,
+  lib,
+  servicesModule,
+}:
 name: tailscale: cfg:
 import "${pkgs.path}/nixos/lib/eval-config.nix" {
   system = null;
   inherit (cfg) specialArgs;
   modules = [
     "${pkgs.path}/nixos/modules/virtualisation/lxc-container.nix"
+    servicesModule
     {
       nixpkgs.hostPlatform = lib.mkDefault pkgs.stdenv.hostPlatform.system;
       networking.hostName = lib.mkDefault name;

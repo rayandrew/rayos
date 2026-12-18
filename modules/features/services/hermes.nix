@@ -76,6 +76,14 @@ let
         default = null;
         description = "File of `KEY=value` lines added at start to the .env of each bot that uses this server.";
       };
+      secretFiles = mkOption {
+        type = types.attrsOf secretPath;
+        default = { };
+        example = {
+          TRACKER_TOKEN = "/run/secrets/tracker-token";
+        };
+        description = "Variables whose value is the whole content of a file, such as a bare token, added at start to the .env of each bot that uses this server.";
+      };
       tools.include = mkOption {
         type = types.listOf types.str;
         default = [ ];
@@ -223,8 +231,41 @@ let
       ) cfg.mcpServers.${s}.envFile
     ) bot.mcp;
 
+  # A bare secret becomes one `NAME=value` line of a bot's .env.
+  secretVar = id: var: ''
+    v=$(<"$CREDENTIALS_DIRECTORY/${id}")
+    case $v in *$'\n'* | "")
+      echo "hermes: the secret for ${var} must be one non-empty line" >&2
+      exit 1
+      ;;
+    esac
+    printf '\n%s=%s\n' ${var} "$v"
+  '';
+
+  mcpSecretId = s: var: "mcp-${s}-${var}";
+
+  secretVarsOf =
+    bot:
+    lib.optional (bot.memory.hindsight && cfg.hindsight.apiKeyFile != null) {
+      id = "hindsight-key";
+      var = "HINDSIGHT_API_KEY";
+    }
+    ++ lib.concatMap (
+      s:
+      lib.optionals (cfg.mcpServers ? ${s}) (
+        lib.mapAttrsToList (var: _: {
+          id = mcpSecretId s var;
+          inherit var;
+        }) cfg.mcpServers.${s}.secretFiles
+      )
+    ) bot.mcp;
+
   credentials = [
     (lib.optional (cfg.authFile != null) "auth:${cfg.authFile}")
+    (lib.optional (cfg.hindsight.apiKeyFile != null) "hindsight-key:${cfg.hindsight.apiKeyFile}")
+    (lib.mapAttrsToList (
+      s: srv: lib.mapAttrsToList (var: f: "${mcpSecretId s var}:${f}") srv.secretFiles
+    ) cfg.mcpServers)
   ]
   ++ map (
     bot:
@@ -363,6 +404,7 @@ let
           printf '\n'
           cat "$CREDENTIALS_DIRECTORY/${bot.name}-env-${toString (i - 1)}"
         '') (envFilesOf bot)}
+        ${lib.concatMapStrings (x: secretVar x.id x.var) (secretVarsOf bot)}
       } > ${p}/.env.new
       mv ${p}/.env.new ${p}/.env
       ${lib.optionalString (bot.authFile != null) ''
@@ -452,6 +494,20 @@ in
       description = "Hindsight API URL for bots with `memory.hindsight`.";
     };
 
+    hindsight.apiKeyFile = mkOption {
+      type = types.nullOr secretPath;
+      default = null;
+      description = "File with the bare Hindsight API key. It goes into the .env of each bot with `memory.hindsight` as `HINDSIGHT_API_KEY` at start.";
+    };
+
+    finalPackage = mkOption {
+      type = types.package;
+      readOnly = true;
+      default = package;
+      defaultText = lib.literalMD "`package` with `extraPythonPackages`";
+      description = "The Hermes package that the gateway runs.";
+    };
+
     mcpServers = mkOption {
       type = types.attrsOf (types.submodule mcpServerModule);
       default = { };
@@ -492,6 +548,18 @@ in
           lib.attrValues cfg.mcpServers
         );
         message = "ray.services.hermes.mcpServers: set exactly one of url and command in each server.";
+      }
+      {
+        assertion = lib.all (n: builtins.match "[A-Za-z0-9_-]+" n != null) (
+          lib.attrNames (lib.filterAttrs (_: s: s.secretFiles != { }) cfg.mcpServers)
+        );
+        message = "ray.services.hermes.mcpServers: a server with secretFiles needs a name of letters, digits, dashes and underscores.";
+      }
+      {
+        assertion = lib.all (
+          s: lib.all (v: builtins.match "[A-Za-z_][A-Za-z0-9_]*" v != null) (lib.attrNames s.secretFiles)
+        ) (lib.attrValues cfg.mcpServers);
+        message = "ray.services.hermes.mcpServers.*.secretFiles: each name must be an environment variable name.";
       }
     ]
     ++ lib.concatMap (bot: [

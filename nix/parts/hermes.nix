@@ -29,6 +29,7 @@
                 printf '{"seed": "alpha-%s"}' "$m" > alpha-auth
                 printf 'SLACK_BOT_TOKEN=xoxb-alpha-%s\nSLACK_APP_TOKEN=xapp-alpha-%s\n' "$m" "$m" > alpha-slack
                 printf 'TRACKER_TOKEN=tracker-%s\n' "$m" > tracker
+                printf 'key-%s\n' "$m" > tracker-key
                 printf 'BETA_KEY=beta-%s\n' "$m" > beta-env
                 chmod 0400 *
               '';
@@ -42,6 +43,7 @@
                   url = "http://127.0.0.1:9/mcp";
                   headers.Authorization = "Bearer \${TRACKER_TOKEN}";
                   envFile = "/run/test-secrets/tracker";
+                  secretFiles.TRACKER_KEY = "/run/test-secrets/tracker-key";
                 };
                 files.command = "false";
               };
@@ -145,10 +147,12 @@
           with subtest("each .env holds only its bot's secrets"):
               machine.succeed(f"grep -qx SLACK_BOT_TOKEN=xoxb-alpha-{m} {h}/profiles/alpha/.env")
               machine.succeed(f"grep -qx TRACKER_TOKEN=tracker-{m} {h}/profiles/alpha/.env")
+              machine.succeed(f"grep -qx TRACKER_KEY=key-{m} {h}/profiles/alpha/.env")
               machine.succeed(f"grep -qx SLACK_ALLOWED_USERS=U0EXAMPLE1 {h}/profiles/alpha/.env")
               machine.succeed(f"grep -qx BETA_KEY=beta-{m} {h}/profiles/beta/.env")
               machine.fail(f"grep -q alpha-{m} {h}/profiles/beta/.env")
               machine.fail(f"grep -q tracker-{m} {h}/profiles/beta/.env")
+              machine.fail(f"grep -q key-{m} {h}/profiles/beta/.env")
 
           with subtest("auth seeds: copied once, never over a refreshed token"):
               machine.succeed(f"grep -q shared-{m} {h}/auth.json")
