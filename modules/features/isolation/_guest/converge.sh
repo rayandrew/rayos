@@ -120,6 +120,7 @@ read_meta() {
 converge_sources() {
   next=$S/sources.next
   : >"$next"
+  swept=1
   for d in "$B"/sources/*/; do
     [ -d "$d" ] || continue
     n=$(basename "$d")
@@ -127,6 +128,8 @@ converge_sources() {
       printf '%s\n' "$n" >>"$next"
     else
       fail "source $n failed"
+      # A half-done add may use a key that no record names yet, so no key goes this run.
+      swept=0
       # Keep the old record, so the source is not taken for a removed one.
       if has "$n" "$S/sources.tsv"; then printf '%s\n' "$n" >>"$next"; fi
     fi
@@ -143,7 +146,7 @@ converge_sources() {
     fi
   done <"$S/sources.tsv"
   mv -f "$next" "$S/sources.tsv"
-  key_sweep || fail "removing an unused source key failed"
+  [ "$swept" = 0 ] || key_sweep || fail "removing an unused source key failed"
 }
 
 

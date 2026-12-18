@@ -21,7 +21,7 @@ key_file() {
 
 # key_use SOURCE NAME: records that the source uses the key NAME now.
 key_use() {
-  mkdir -p "$S/keys" && printf '%s\n' "$2" >"$S/keys/src-$1"
+  mkdir -p "$S/keys" && printf '%s\n' "$2" >"$S/keys/src-$1.new" && mv -f "$S/keys/src-$1.new" "$S/keys/src-$1"
 }
 
 # key_drop SOURCE: the source is gone.

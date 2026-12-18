@@ -106,6 +106,9 @@ pm_source_remove() {
   key_drop "$1"
 }
 
+# A keyring that cannot be read is a failure, not a missing key, so the mark stays.
 pm_key_delete() {
-  ! pacman-key --list-keys "$1" >/dev/null 2>&1 || pacman-key --delete "$1" >/dev/null 2>&1
+  keys=$(gpg --homedir /etc/pacman.d/gnupg --batch --with-colons --list-keys 2>/dev/null) || return 1
+  printf '%s\n' "$keys" | awk -F: -v f="$1" '$1 == "fpr" && $10 == f { k = 1 } END { exit !k }' || return 0
+  pacman-key --delete "$1" >/dev/null 2>&1
 }

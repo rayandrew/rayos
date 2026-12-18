@@ -64,8 +64,8 @@ key_sweep
 [ -e "$k/distro2" ] || fail "the sweep deleted a key that was there before rayos"
 
 # A failed add of a new key keeps the old key in use.
-add g kept "$k/kept" "$t/one"
-key_file g fresh "$k/fresh" "$t/two"
+add g kept "$k/kept" "$t/one" || fail "the first key of g was refused"
+key_file g fresh "$k/fresh" "$t/two" || fail "the new key of g was refused"
 key_sweep
 [ -e "$k/kept" ] || fail "a failed add lost the old key"
 [ ! -e "$k/fresh" ] || fail "the key of a failed add stayed"
@@ -74,9 +74,12 @@ key_sweep
 
 # A failed delete keeps the mark, so the next sweep tries again.
 add f flaky "$k/flaky" "$t/one"
+add z zeta "$k/zeta" "$t/one"
 key_drop f
+key_drop z
 deny=flaky
 if key_sweep; then fail "a failed delete was not reported"; fi
+[ ! -e "$k/zeta" ] || fail "the sweep stopped at the failed delete"
 [ -e "$S/keys/flaky.owned" ] || fail "a failed delete lost its mark"
 [ -e "$k/flaky" ] || fail "the test delete did not fail"
 deny=
