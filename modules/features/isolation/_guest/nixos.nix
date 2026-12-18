@@ -14,6 +14,34 @@ import "${pkgs.path}/nixos/lib/eval-config.nix" {
     servicesModule
     {
       nixpkgs.hostPlatform = lib.mkDefault pkgs.stdenv.hostPlatform.system;
+      # With no nesting, the LXC generator clears LoadCredential= and ImportCredential= for every
+      # service. systemd falls back to a plain credentials folder in the box, so keep them.
+      nixpkgs.overlays = [
+        # Only the generator changes, so distrobuilder itself is not built again.
+        (
+          _: prev:
+          let
+            generator = prev.distrobuilder.generator.overrideAttrs (gen: {
+              # The ImportCredential= pattern also takes the line for privileged boxes.
+              postPatch = (gen.postPatch or "") + ''
+                sed -i -e '/echo "LoadCredential="/d' -e '/echo "ImportCredential="/d' distrobuilder/lxc.generator
+                if grep -n 'Credential=' distrobuilder/lxc.generator; then
+                  echo "lxc.generator still sets a credential, update the sed in _guest/nixos.nix" >&2
+                  exit 1
+                fi
+              '';
+            });
+          in
+          {
+            distrobuilder = prev.distrobuilder // {
+              inherit generator;
+              passthru = prev.distrobuilder.passthru // {
+                inherit generator;
+              };
+            };
+          }
+        )
+      ];
       networking.hostName = lib.mkDefault name;
       system.stateVersion = lib.mkDefault lib.trivial.release;
       # The box has no nesting unless it runs containers, so the Nix build sandbox cannot start.

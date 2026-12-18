@@ -302,6 +302,18 @@
                       config = {
                         environment.etc."ray-marker".text = lib.mkDefault "a";
                         documentation.enable = false;
+                        # A service reads the secret the way the bot services do.
+                        systemd.services.read-token = {
+                          wantedBy = [ "multi-user.target" ];
+                          serviceConfig = {
+                            Type = "oneshot";
+                            RemainAfterExit = true;
+                            LoadCredential = "token:/run/ray-secrets/token";
+                            DynamicUser = true;
+                            RuntimeDirectory = "read-token";
+                          };
+                          script = ''cat "$CREDENTIALS_DIRECTORY/token" > /run/read-token/token'';
+                        };
                       };
                       secrets.token = "/run/test-secret";
                     };
@@ -449,6 +461,9 @@
               assert nix_box("cat /etc/ray-marker") == "a"
               assert nix_box("cat /run/ray-secrets/token") == "s3cret"
               assert nix_box("stat -c %U /run/ray-secrets/token") == "root"
+              host.wait_until_succeeds("incus exec nix -- /run/current-system/sw/bin/test -s /run/read-token/token", timeout=60)
+              assert nix_box("cat /run/read-token/token") == "s3cret"
+              assert "Credential=" not in nix_box("cat /run/systemd/system/service.d/zzz-lxc-service.conf")
               assert nix_box("cat /share/hello") == "hi"
               host.fail("incus exec nix -- /run/current-system/sw/bin/touch /share/x")
               host.fail("incus exec nix -- /run/current-system/sw/bin/touch /run/ray-secrets/x")
