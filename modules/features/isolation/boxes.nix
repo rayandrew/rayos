@@ -1036,6 +1036,14 @@ let
         ])
         || lib.all (s: s.key == null || s.key.filename != null) (lib.attrValues c.sources)
       ) "an ${k.pm} source key needs `filename`.")
+      (check (lib.all (
+        s:
+        s.key == null
+        || (
+          (s.key.filename == null || matches "[A-Za-z0-9][A-Za-z0-9@:._+-]*" s.key.filename)
+          && (s.key.fingerprint == null || matches "[0-9A-Fa-f]+" s.key.fingerprint)
+        )
+      ) (lib.attrValues c.sources)) "a key `filename` is a plain file name and a `fingerprint` is hex.")
     ];
 in
 {

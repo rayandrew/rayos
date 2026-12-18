@@ -63,14 +63,8 @@ pm_unhold() {
 # The key name is kept in the state, so removing the source also removes its key.
 pm_source_add() {
   read_meta "$2" || return 1
-  k=/etc/apk/keys/$s_keyname
-  # A key that was there before rayos, such as Alpine's own, stays when the source goes.
-  if [ -e "$k" ] && [ ! -s "$S/apk-key-$1" ]; then
-    [ "$(sum "$k")" = "$(sum "$2/key")" ] || return 1
-  else
-    write_source "$k" <"$2/key" || return 1
-    printf '%s\n' "$s_keyname" >"$S/apk-key-$1" || return 1
-  fi
+  key_file "$1" "$s_keyname" "/etc/apk/keys/$s_keyname" "$2/key" || return 1
+  [ -z "$KEY_FREED" ] || rm -f "/etc/apk/keys/$KEY_FREED"
   line=$s_uri
   [ "$s_tag" = - ] || line="@$s_tag $s_uri"
   apk_without "$1" | awk -v m="# ray-box source $1" -v l="$line" '{ print } END { print m; print l }' |
@@ -78,9 +72,8 @@ pm_source_add() {
 }
 
 pm_source_remove() {
-  if [ -s "$S/apk-key-$1" ]; then
-    rm -f "/etc/apk/keys/$(cat "$S/apk-key-$1")" "$S/apk-key-$1"
-  fi
+  key_drop "$1"
+  [ -z "$KEY_FREED" ] || rm -f "/etc/apk/keys/$KEY_FREED"
   apk_without "$1" | write_source /etc/apk/repositories
 }
 

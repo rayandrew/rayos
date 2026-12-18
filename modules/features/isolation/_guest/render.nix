@@ -270,6 +270,7 @@ let
           mode = "0755";
         };
         "lib/users.sh".src = ./users.sh;
+        "lib/keys.sh".src = ./keys.sh;
         "lib/pm/${g.pm}.sh".src = ./pm + "/${g.pm}.sh";
         "lib/init/${g.init}.sh".src = ./init + "/${g.init}.sh";
       }

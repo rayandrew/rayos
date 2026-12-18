@@ -43,6 +43,8 @@ SVC=/var/lib/ray-box/services
 . "$LIB/init/$INIT.sh"
 # shellcheck source=/dev/null
 . "$LIB/users.sh"
+# shellcheck source=/dev/null
+. "$LIB/keys.sh"
 
 failed=0
 fail() {
