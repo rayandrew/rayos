@@ -232,12 +232,15 @@ converge_packages() {
       if pm_unhold "$n"; then h=0; else fail "unhold $n failed"; fi
     fi
     rec=$(printf '%s\t%s\t%s\t%s' "$n" "$owned" "$v" "$h")
-    # A pin or a hold that did not come off keeps the package until the next run.
-    if [ "$v" != - ] || [ "$h" = 1 ]; then
-      printf '%s\n' "$rec" >>"$keep"
-    elif [ "$owned" = 1 ] && [ "$PRUNE" = 1 ] && pm_installed "$n"; then
+    # A removal takes its pin and hold along, and a package that is gone has none to keep.
+    # apk and xbps cannot unpin or unhold such a package, so waiting for that never ends.
+    if ! pm_installed "$n"; then
+      continue
+    elif [ "$owned" = 1 ] && [ "$PRUNE" = 1 ]; then
       prune="$prune $n"
       printf '%s\n' "$rec" >>"$pruning"
+    elif [ "$v" != - ] || [ "$h" = 1 ]; then
+      printf '%s\n' "$rec" >>"$keep"
     fi
   done <"$S/packages.tsv"
   if [ -n "$prune" ]; then
@@ -418,6 +421,7 @@ converge_services() {
         else
           fail "service $n: removing $dest failed"
           printf '%s\n' "$dest" >>"$owns"
+          ok=0
         fi
       done <"$S/services/$n"
     fi
@@ -449,15 +453,22 @@ converge_services() {
   mv -f "$started" "$next"
   # Services that left the set: stop, disable and remove their files.
   removed=0
-  while IFS="$tab" read -r n _; do
+  while IFS="$tab" read -r n hash restart; do
     [ -n "$n" ] || continue
     has "$n" "$next" && continue
     has "$n" "$B/services.tsv" && continue
     init_svc_remove "$n" || fail "stopping service $n failed"
     if [ -e "$S/services/$n" ]; then
+      gone=1
       while IFS= read -r dest; do
-        rm -f "$dest"
+        rm -f "$dest" || gone=0
       done <"$S/services/$n"
+      if [ "$gone" = 0 ]; then
+        # Keep the record, so the next run removes the files again.
+        fail "removing the files of service $n failed"
+        printf '%s\t%s\t%s\n' "$n" "$hash" "$restart" >>"$next"
+        continue
+      fi
       rm -f "$S/services/$n"
     fi
     rm -rf "${SVC:?}/$n"
