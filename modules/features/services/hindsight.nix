@@ -27,6 +27,15 @@ let
   localDB = cfg.database.createLocally;
   dbUnits = optional localDB "postgresql-setup.service";
   model = cfg.package.model or package.model;
+  readyHost =
+    if cfg.host == "0.0.0.0" then
+      "127.0.0.1"
+    else if cfg.host == "::" then
+      "[::1]"
+    else if lib.hasInfix ":" cfg.host then
+      "[${cfg.host}]"
+    else
+      cfg.host;
 in
 {
   options.ray.services.hindsight = {
@@ -164,6 +173,15 @@ in
           HINDSIGHT_API_TENANT_EXTENSION = "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension";
         };
       serviceConfig = {
+        # Started means healthy, so a unit ordered after this one finds the API answering.
+        ExecStartPost = pkgs.writeShellScript "hindsight-ready" ''
+          for _ in $(seq 300); do
+            ${pkgs.curl}/bin/curl -fsS -o /dev/null http://${readyHost}:${toString cfg.port}/health && exit 0
+            sleep 1
+          done
+          exit 1
+        '';
+        TimeoutStartSec = 330;
         User = cfg.user;
         Group = cfg.group;
         StateDirectory = lib.removePrefix "/var/lib/" cfg.stateDir;

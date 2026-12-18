@@ -89,7 +89,7 @@ let
 
   startViewer = pkgs.writeShellScript "camoufox-viewer" ''
     set -eu
-    test -s "$CREDENTIALS_DIRECTORY/password"
+    test -n "$(cat "$CREDENTIALS_DIRECTORY/password")"
     ${pkgs.x11vnc}/bin/x11vnc -display ${display} -localhost -rfbport ${toString vncPort} \
       -forever -shared -noxdamage -passwdfile "$CREDENTIALS_DIRECTORY/password" &
     ${pkgs.python3Packages.websockify}/bin/websockify --web ${pkgs.novnc}/share/webapps/novnc \
@@ -111,7 +111,7 @@ in
     };
 
     stateDir = mkOption {
-      type = types.strMatching "/var/lib/[^\n\t]+";
+      type = types.strMatching "/var/lib(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+";
       default = "/var/lib/camoufox";
       description = "Browser profiles, cookies, downloads and the internal server key.";
     };
@@ -208,6 +208,9 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    warnings =
+      lib.optional (cfg.viewer.enable && !isLoopback cfg.viewer.host)
+        "ray.services.camoufox.viewer.host is ${cfg.viewer.host}: VNC passwords use only their first 8 characters, so keep the viewer behind a private network.";
     assertions = [
       {
         assertion = cfg.viewer.enable -> cfg.viewer.passwordFile != null;
@@ -301,6 +304,22 @@ in
       };
       serviceConfig = hardening // {
         ExecStart = startMcp;
+        # Started means listening, so a unit ordered after this one can connect.
+        ExecStartPost = pkgs.writeShellScript "camoufox-mcp-ready" ''
+          for _ in $(seq 120); do
+            (exec 3<>/dev/tcp/${
+              if cfg.mcp.host == "0.0.0.0" then
+                "127.0.0.1"
+              else if cfg.mcp.host == "::" then
+                "::1"
+              else
+                cfg.mcp.host
+            }/${toString cfg.mcp.port}) 2>/dev/null && exit 0
+            sleep 1
+          done
+          exit 1
+        '';
+        TimeoutStartSec = 150;
         ReadWritePaths = [ cfg.stateDir ];
         LoadCredential = lib.optional (cfg.mcp.tokenFile != null) "token:${cfg.mcp.tokenFile}";
       };

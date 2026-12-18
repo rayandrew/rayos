@@ -116,6 +116,7 @@
               uid = machine.succeed("id -u hermes").strip()
               mine = [l.split() for l in machine.succeed("ss -Hltune").splitlines() if f" uid:{uid} " in l]
               print("hermes listeners:", mine)
+              assert mine, "no hermes listener found"
               for cols in mine:
                   assert cols[4].startswith(("127.", "[::1]:")), cols
 

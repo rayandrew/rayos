@@ -470,7 +470,7 @@ in
     };
 
     stateDir = mkOption {
-      type = types.strMatching "/var/lib/[^/].*";
+      type = types.strMatching "/var/lib(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+";
       default = "/var/lib/hermes";
       description = "State directory. HERMES_HOME is `.hermes` in it; each bot is `.hermes/profiles/<name>`.";
     };
@@ -551,7 +551,7 @@ in
       b:
       lib.optional (b.slack.adminUsers == [ ] && lib.length b.slack.allowedUsers > 1)
         "ray.services.hermes.bots.${b.name}.slack.adminUsers is empty, so each of its ${toString (lib.length b.slack.allowedUsers)} allowed users may run every slash command."
-    ) (lib.attrValues cfg.bots);
+    ) bots;
     assertions = [
       {
         assertion = builtins.all (s: (s.url == null) != (s.command == null)) (

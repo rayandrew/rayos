@@ -28,6 +28,10 @@ let
         };
         bots.beta = {
           model.id = "example-model";
+          slack.allowedUsers = [
+            "U0000000001"
+            "U0000000002"
+          ];
           memory.hindsight = false;
           disabledToolsets = [ "terminal" ];
         };
@@ -90,6 +94,7 @@ in
             "camoufox enabled" = c.ray.services.camoufox.enable;
             "alpha has memory" = h.bots.alpha.memory.hindsight;
             "beta has no memory" = !h.bots.beta.memory.hindsight;
+            "an empty admin list warns" = lib.any (lib.hasInfix "beta.slack.adminUsers is empty") c.warnings;
             "alpha keeps the safe toolsets off" =
               lib.sort lib.lessThan h.bots.alpha.disabledToolsets == [
                 "browser"
