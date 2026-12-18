@@ -43,7 +43,7 @@ has_pkg() {
 held() {
   case $pm in
     apt) bx apt-mark showhold | grep -qx "$1" ;;
-    dnf) bx dnf versionlock list 2>/dev/null | grep -q "$1" ;;
+    dnf) bx dnf versionlock list 2>/dev/null | grep -qw "$1" ;;
     pacman) gsh 'grep -q "^IgnorePkg = .*\b$1\b" /etc/pacman.d/ray-box.conf' "$1" ;;
     xbps) bx xbps-query -p hold "$1" | grep -q yes ;;
     *) return 1 ;;
@@ -78,7 +78,7 @@ pinned() {
   case $pm in
     apt) bx test -e "/etc/apt/preferences.d/ray-$1" ;;
     apk) gsh 'grep -q "^$1=" /etc/apk/world' "$1" ;;
-    dnf) bx dnf versionlock list 2>/dev/null | grep -q "$1" ;;
+    dnf) bx dnf versionlock list 2>/dev/null | grep -qw "$1" ;;
   esac
 }
 # Is a process with this command line running?
@@ -164,6 +164,11 @@ if [ "$pm" = pacman ]; then
   gsh 'printf "Server = https://geo.mirror.pkgbuild.com/\$repo/os/\$arch\n%s\n" "$(cat /etc/pacman.d/mirrorlist)" >/etc/pacman.d/mirrorlist.new && mv /etc/pacman.d/mirrorlist.new /etc/pacman.d/mirrorlist'
 fi
 
+key_before=
+if [ -n "$(own_key)" ]; then
+  key_before=$(bx sha256sum "$(own_key)") || fail "the image lacks the distro key $(own_key)"
+fi
+
 # Things that were there before rayos.
 gsh 'echo mine >/etc/ray-clash; echo keep >/etc/ray-unmanaged'
 image_bash=0
@@ -247,8 +252,8 @@ sleep 2
 [ -z "$(web_pid)" ] || fail "the web service still runs"
 if running /usr/sbin/tailscaled; then fail "tailscaled still runs"; fi
 if has_source; then fail "the $pm source is still there"; fi
-if [ -n "$(own_key)" ]; then
-  bx test -e "$(own_key)" || fail "removing the source took the distro's own key"
+if [ -n "$key_before" ]; then
+  [ "$(bx sha256sum "$(own_key)")" = "$key_before" ] || fail "the source changed or took the distro's own key"
 fi
 if [ "$pm" = pacman ] && bx pacman-key --list-keys DDF7DB817396A49B2A2723F7403BD972F75D9D76 >/dev/null 2>&1; then
   fail "the pacman source key is still there"
@@ -263,9 +268,12 @@ case $pm in apt | apk | dnf)
   bx sh "$d/pin/converge.sh" "$d/pin" full || fail "converge with a pin failed"
   has_pkg tree || fail "the pinned tree is not installed"
   pinned tree || fail "tree is not pinned"
-  if [ "$pm" = apt ]; then
-    [ "$(bx dpkg-query -W -f '${Version}' tree)" = "$ver" ] || fail "tree is not at $ver"
-  fi
+  case $pm in
+    apt) [ "$(bx dpkg-query -W -f '${Version}' tree)" = "$ver" ] || fail "tree is not at $ver" ;;
+    apk) bx grep -qx "tree=$ver" /etc/apk/world || fail "the world file does not pin tree=$ver" ;;
+    # rpm leaves out the epoch when it is 0.
+    dnf) [ "$(bx rpm -q --qf '%{evr}' tree)" = "${ver#0:}" ] || fail "tree is not at $ver" ;;
+  esac
   converge || fail "converge b after the pin failed"
   if pinned tree; then fail "tree is still pinned"; fi
   if has_pkg tree; then fail "prune left the pinned tree"; fi

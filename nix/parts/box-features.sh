@@ -33,19 +33,30 @@ incus init "$image" "$n" \
   -c security.syscalls.intercept.mknod=true \
   -c security.syscalls.intercept.setxattr=true
 incus start "$n"
+booted=0
 for _ in $(seq 120); do
-  case $(bx systemctl is-system-running --wait 2>/dev/null || true) in running | degraded) break ;; esac
+  case $(bx systemctl is-system-running --wait 2>/dev/null || true) in running | degraded)
+    booted=1
+    break
+    ;;
+  esac
   sleep 1
 done
+[ "$booted" = 1 ] || fail "the box did not boot"
+online=0
 for _ in $(seq 120); do
-  bx awk '$2 == "00000000" { f = 1 } END { exit !f }' /proc/net/route && break
+  if bx awk '$2 == "00000000" { f = 1 } END { exit !f }' /proc/net/route; then
+    online=1
+    break
+  fi
   sleep 1
 done
+[ "$online" = 1 ] || fail "the box has no default route"
 
 echo "== features: converge"
-bx sh -c "rm -rf $d/incoming && mkdir -p $d/incoming"
+bx sh -c 'rm -rf "$1/incoming" && mkdir -p "$1/incoming"' sh "$d"
 incus file push -r "$m/a" "$n$d/incoming/" >/dev/null
-bx sh -c "rm -rf $d/bundle && mv $d/incoming/* $d/bundle"
+bx sh -c 'rm -rf "$1/bundle" && mv "$1/incoming/"* "$1/bundle" && rmdir "$1/incoming"' sh "$d"
 bx sh "$d/bundle/converge.sh" "$d/bundle" full || fail "converge failed"
 
 bx docker run --rm hello-world >/dev/null || fail "docker cannot run a container"
@@ -56,6 +67,12 @@ as_user 'command -v codex' >/dev/null || fail "codex is not on the login PATH"
 as_user 'command -v git && command -v node' >/dev/null || fail "the dev tools are missing"
 
 echo "== features: converge again does nothing new"
+marks() {
+  bx sh -c 'stat -c %y "$1/state/features.tsv" "$2/.local/state/ray-box/claude" "$2/.local/state/ray-box/codex"' \
+    sh "$d" "/home/$u"
+}
+before=$(marks) || fail "a feature or tool marker is missing"
 bx sh "$d/bundle/converge.sh" "$d/bundle" full || fail "the second converge failed"
+[ "$(marks)" = "$before" ] || fail "the second converge ran the features or the tools again"
 
 echo "PASS features"
