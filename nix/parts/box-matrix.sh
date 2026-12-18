@@ -127,6 +127,11 @@ incus config device add "$n" tun unix-char path=/dev/net/tun >/dev/null
 incus start "$n"
 wait_boot
 
+# The Arch image lists one mirror, so a slow day there fails the test, not the code.
+if [ "$pm" = pacman ]; then
+  gsh 'printf "Server = https://geo.mirror.pkgbuild.com/\$repo/os/\$arch\n%s\n" "$(cat /etc/pacman.d/mirrorlist)" >/etc/pacman.d/mirrorlist.new && mv /etc/pacman.d/mirrorlist.new /etc/pacman.d/mirrorlist'
+fi
+
 # Things that were there before rayos.
 gsh 'echo mine >/etc/ray-clash; echo keep >/etc/ray-unmanaged'
 image_bash=0

@@ -708,13 +708,17 @@ let
             exit 1
           fi
           install -d -m 0500 -o "$owner" -g "$owner" /run/ray-box/${name}/secrets
-          # Empty the folder in place, because the running box holds a mount of this folder.
-          find /run/ray-box/${name}/secrets -mindepth 1 -delete
+          # Each file goes in by a rename, and old names go only after all new files are in,
+          # because a running box reads this folder through its mount.
           ${lib.concatStrings (
             lib.mapAttrsToList (s: src: ''
-              install -m 0400 -o "$owner" -g "$owner" ${esc src} /run/ray-box/${name}/secrets/${s}
+              install -m 0400 -o "$owner" -g "$owner" ${esc src} /run/ray-box/${name}/secrets/.${s}.new
+              mv -f /run/ray-box/${name}/secrets/.${s}.new /run/ray-box/${name}/secrets/${s}
             '') r.secrets
           )}
+          find /run/ray-box/${name}/secrets -mindepth 1 -maxdepth 1 ${
+            lib.concatMapStringsSep " " (s: "! -name ${esc s}") (lib.attrNames r.secrets)
+          } -delete
         ''}
         incus start ${name} 2>/dev/null || true
         for _ in $(seq 60); do
@@ -991,9 +995,17 @@ let
             s.workingDirectory
           ]
         ) (lib.attrValues c.services)
-        ++ lib.concatMap (s: [ s.uri ] ++ s.suites ++ s.components ++ lib.optional (s.tag != null) s.tag) (
-          lib.attrValues c.sources
-        )
+        ++ lib.concatMap (
+          s:
+          [ s.uri ]
+          ++ s.suites
+          ++ s.components
+          ++ lib.filter (x: x != null) [
+            s.tag
+            (s.key.filename or null)
+            (s.key.fingerprint or null)
+          ]
+        ) (lib.attrValues c.sources)
         ++ lib.mapAttrsToList (_: t: t.user) c.tools
       )) "a version, user, group, shell, path or source field has a line break or a tab.")
       (check (lib.all (u: u.home == null || !(lib.hasInfix "'" u.home)) (
@@ -1170,7 +1182,9 @@ in
                   assertion =
                     matches "/[^\t\n]*" s.path
                     && s.path != "/"
+                    && !(lib.hasInfix "//" s.path)
                     && !(lib.hasInfix "/../" "${s.path}/")
+                    && !(lib.hasInfix "/./" "${s.path}/")
                     && matches "[a-z0-9][a-z0-9_-]*" sn;
                   message = "${sat}: `path` is absolute and not /, and a share name needs lowercase letters, digits, dashes and underscores.";
                 }

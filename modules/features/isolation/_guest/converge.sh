@@ -101,7 +101,13 @@ write_source() {
     rm -f "$ws"
     return 0
   fi
-  put "$ws" "$1" "${2-0644}" root:root && rm -f "$ws" && : >"$S/refresh"
+  if put "$ws" "$1" "${2-0644}" root:root; then
+    rm -f "$ws"
+    : >"$S/refresh"
+  else
+    rm -f "$ws"
+    return 1
+  fi
 }
 
 # Reads DIR/meta into s_uri, s_suites, s_components, s_tag, s_keyname and s_fpr. "-" means unset.
@@ -164,14 +170,25 @@ converge_packages() {
   done <"$B/packages.tsv"
 
   # Pins first, so the install takes the pinned version.
-  while IFS="$tab" read -r n _ v h; do
+  # saved gets what the box has, so an unpin or unhold that failed runs again next time.
+  saved=$S/packages.saved
+  : >"$saved"
+  while IFS="$tab" read -r n owned v h; do
     [ -n "$n" ] || continue
     pv=$(field "$n" 3 "$S/packages.tsv")
     ph=$(field "$n" 4 "$S/packages.tsv")
-    if [ -n "$pv" ] && [ "$pv" != - ] && [ "$pv" != "$v" ]; then pm_unpin "$n" || fail "unpin $n failed"; fi
+    sv=$v sh=$h
+    if [ -n "$pv" ] && [ "$pv" != - ] && [ "$pv" != "$v" ] && ! pm_unpin "$n"; then
+      fail "unpin $n failed"
+      [ "$v" != - ] || sv=$pv
+    fi
     # Before the pin, because dnf keeps both in one version lock.
-    if [ "$ph" = 1 ] && [ "$h" != 1 ]; then pm_unhold "$n" || fail "unhold $n failed"; fi
+    if [ "$ph" = 1 ] && [ "$h" != 1 ] && ! pm_unhold "$n"; then
+      fail "unhold $n failed"
+      sh=1
+    fi
     if [ "$v" != - ]; then pm_pin "$n" "$v" || fail "pin $n failed"; fi
+    printf '%s\t%s\t%s\t%s\n' "$n" "$owned" "$sv" "$sh" >>"$saved"
   done <"$next"
 
   if [ -s "$want" ] || [ -e "$S/refresh" ]; then
@@ -215,11 +232,12 @@ converge_packages() {
       if pm_unhold "$n"; then h=0; else fail "unhold $n failed"; fi
     fi
     rec=$(printf '%s\t%s\t%s\t%s' "$n" "$owned" "$v" "$h")
-    if [ "$owned" = 1 ] && [ "$PRUNE" = 1 ] && pm_installed "$n"; then
+    # A pin or a hold that did not come off keeps the package until the next run.
+    if [ "$v" != - ] || [ "$h" = 1 ]; then
+      printf '%s\n' "$rec" >>"$keep"
+    elif [ "$owned" = 1 ] && [ "$PRUNE" = 1 ] && pm_installed "$n"; then
       prune="$prune $n"
       printf '%s\n' "$rec" >>"$pruning"
-    elif [ "$v" != - ] || [ "$h" = 1 ]; then
-      printf '%s\n' "$rec" >>"$keep"
     fi
   done <"$S/packages.tsv"
   if [ -n "$prune" ]; then
@@ -229,9 +247,9 @@ converge_packages() {
       cat "$pruning" >>"$keep"
     fi
   fi
-  cat "$keep" >>"$next"
-  rm -f "$want" "$keep" "$pruning"
-  mv -f "$next" "$S/packages.tsv"
+  cat "$keep" >>"$saved"
+  rm -f "$want" "$keep" "$pruning" "$next"
+  mv -f "$saved" "$S/packages.tsv"
 }
 
 
@@ -394,10 +412,13 @@ converge_services() {
     done <"$d/place.tsv"
     if [ -e "$S/services/$n" ]; then
       while IFS= read -r dest; do
-        cut -f2 "$d/place.tsv" | grep -qxF "$dest" || {
-          rm -f "$dest"
+        cut -f2 "$d/place.tsv" | grep -qxF "$dest" && continue
+        if rm -f "$dest"; then
           changed=1
-        }
+        else
+          fail "service $n: removing $dest failed"
+          printf '%s\n' "$dest" >>"$owns"
+        fi
       done <"$S/services/$n"
     fi
     mv -f "$owns" "$S/services/$n"

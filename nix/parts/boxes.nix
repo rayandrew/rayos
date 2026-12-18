@@ -128,6 +128,12 @@
             path = "/home";
           };
         } { } "would hide a folder"
+        + refused "a share over //home" {
+          x.shares.h = {
+            source = "/srv/h";
+            path = "//home";
+          };
+        } { } "`path` is absolute and not /"
         + refused "a tab in a package version" {
           x.os.debian.packages = [
             {
