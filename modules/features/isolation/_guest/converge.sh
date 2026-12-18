@@ -143,6 +143,7 @@ converge_sources() {
     fi
   done <"$S/sources.tsv"
   mv -f "$next" "$S/sources.tsv"
+  key_sweep || fail "removing an unused source key failed"
 }
 
 

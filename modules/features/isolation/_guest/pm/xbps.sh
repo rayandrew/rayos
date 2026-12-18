@@ -55,12 +55,14 @@ pm_unhold() {
 pm_source_add() {
   read_meta "$2" || return 1
   key_file "$1" "$s_keyname" "/var/db/xbps/keys/$s_keyname" "$2/key" || return 1
-  [ -z "$KEY_FREED" ] || rm -f "/var/db/xbps/keys/$KEY_FREED"
   printf 'repository=%s\n' "$s_uri" | write_source "/etc/xbps.d/ray-$1.conf"
 }
 
 pm_source_remove() {
   rm -f "/etc/xbps.d/ray-$1.conf" || return 1
   key_drop "$1"
-  [ -z "$KEY_FREED" ] || rm -f "/var/db/xbps/keys/$KEY_FREED"
+}
+
+pm_key_delete() {
+  rm -f "/var/db/xbps/keys/$1"
 }

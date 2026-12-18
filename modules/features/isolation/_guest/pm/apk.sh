@@ -60,11 +60,9 @@ pm_unhold() {
 }
 
 # Each source is a marker line and the repository line after it in /etc/apk/repositories.
-# The key name is kept in the state, so removing the source also removes its key.
 pm_source_add() {
   read_meta "$2" || return 1
   key_file "$1" "$s_keyname" "/etc/apk/keys/$s_keyname" "$2/key" || return 1
-  [ -z "$KEY_FREED" ] || rm -f "/etc/apk/keys/$KEY_FREED"
   line=$s_uri
   [ "$s_tag" = - ] || line="@$s_tag $s_uri"
   apk_without "$1" | awk -v m="# ray-box source $1" -v l="$line" '{ print } END { print m; print l }' |
@@ -72,9 +70,8 @@ pm_source_add() {
 }
 
 pm_source_remove() {
+  apk_without "$1" | write_source /etc/apk/repositories || return 1
   key_drop "$1"
-  [ -z "$KEY_FREED" ] || rm -f "/etc/apk/keys/$KEY_FREED"
-  apk_without "$1" | write_source /etc/apk/repositories
 }
 
 apk_without() {
@@ -83,4 +80,8 @@ apk_without() {
     $0 == m { skip = 1; next }
     { print }
   ' /etc/apk/repositories
+}
+
+pm_key_delete() {
+  rm -f "/etc/apk/keys/$1"
 }

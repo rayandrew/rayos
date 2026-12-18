@@ -134,6 +134,23 @@
             path = "//home";
           };
         } { } "`path` is absolute and not /"
+        + refused "one key name with two contents" {
+          x.os.alpine.sources =
+            let
+              src = sha256: {
+                uri = "https://example.org/alpine";
+                key = {
+                  url = "https://example.org/k.rsa.pub";
+                  inherit sha256;
+                  filename = "k.rsa.pub";
+                };
+              };
+            in
+            {
+              a = src "0000000000000000000000000000000000000000000000000000";
+              b = src "1111111111111111111111111111111111111111111111111111";
+            };
+        } { } "with different `sha256`"
         + refused "a tab in a package version" {
           x.os.debian.packages = [
             {

@@ -71,17 +71,22 @@ pm_source_add() {
   if [ "$fpr" = - ]; then
     fpr=$(gpg --with-colons --show-keys "$2/key" | awk -F: '$1 == "fpr" { print $10; exit }')
   fi
+  # One case, so one key never gets two records.
+  fpr=$(printf '%s' "$fpr" | tr 'a-f' 'A-F')
   [ -n "$fpr" ] || return 1
   if ! pacman-key --list-keys "$fpr" >/dev/null 2>&1; then
-    pacman-key --add "$2/key" || return 1
+    # Mark first, so a key in the keyring always has its mark.
     mkdir -p "$S/keys" && : >"$S/keys/$fpr.owned" || return 1
+    if ! pacman-key --add "$2/key"; then
+      rm -f "$S/keys/$fpr.owned"
+      return 1
+    fi
   fi
   # Each run, so a key whose signing failed once still gets trusted.
   if [ -e "$S/keys/$fpr.owned" ]; then
     pacman-key --lsign-key "$fpr" >/dev/null 2>&1 || return 1
   fi
   key_use "$1" "$fpr" || return 1
-  [ -z "$KEY_FREED" ] || pacman-key --delete "$KEY_FREED" >/dev/null 2>&1
   printf '[%s]\nSigLevel = Required\nServer = %s\n' "$1" "$s_uri" |
     write_source "/etc/pacman.d/ray-repo-$1.conf" || return 1
   grep -qxF "Include = /etc/pacman.d/ray-repo-$1.conf" /etc/pacman.conf && return 0
@@ -93,5 +98,8 @@ pm_source_remove() {
   grep -vxF "Include = /etc/pacman.d/ray-repo-$1.conf" /etc/pacman.conf | write_source /etc/pacman.conf &&
     rm -f "/etc/pacman.d/ray-repo-$1.conf" || return 1
   key_drop "$1"
-  [ -z "$KEY_FREED" ] || pacman-key --delete "$KEY_FREED" >/dev/null 2>&1 || true
+}
+
+pm_key_delete() {
+  pacman-key --delete "$1" >/dev/null 2>&1
 }
