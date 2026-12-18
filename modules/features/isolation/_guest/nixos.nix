@@ -17,17 +17,20 @@ import "${pkgs.path}/nixos/lib/eval-config.nix" {
       # With no nesting, the LXC generator clears LoadCredential= and ImportCredential= for every
       # service. systemd falls back to a plain credentials folder in the box, so keep them.
       nixpkgs.overlays = [
+        # Only the generator changes, so distrobuilder itself is not built again.
         (_: prev: {
-          distrobuilder = prev.distrobuilder.overrideAttrs (old: {
-            passthru = old.passthru // {
-              generator = old.passthru.generator.overrideAttrs (gen: {
-                postPatch = (gen.postPatch or "") + ''
-                  sed -i -e '/echo "LoadCredential="/d' -e '/echo "ImportCredential="/d' distrobuilder/lxc.generator
-                  ! grep -q 'Credential=' distrobuilder/lxc.generator
-                '';
-              });
-            };
-          });
+          distrobuilder = prev.distrobuilder // {
+            generator = prev.distrobuilder.generator.overrideAttrs (gen: {
+              # The ImportCredential= pattern also takes the line for privileged boxes.
+              postPatch = (gen.postPatch or "") + ''
+                sed -i -e '/echo "LoadCredential="/d' -e '/echo "ImportCredential="/d' distrobuilder/lxc.generator
+                if grep -n 'Credential=' distrobuilder/lxc.generator; then
+                  echo "lxc.generator still sets a credential, update the sed in _guest/nixos.nix" >&2
+                  exit 1
+                fi
+              '';
+            });
+          };
         })
       ];
       networking.hostName = lib.mkDefault name;
