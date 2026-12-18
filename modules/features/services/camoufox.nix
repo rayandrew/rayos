@@ -78,6 +78,10 @@ let
     export CAMOFOX_API_KEY
     ${lib.optionalString (cfg.mcp.tokenFile != null) ''
       CAMOFOX_HTTP_API_KEY=$(cat "$CREDENTIALS_DIRECTORY/token")
+      if [ "''${#CAMOFOX_HTTP_API_KEY}" -lt 32 ]; then
+        echo "camoufox-mcp: the token needs 32 characters or more" >&2
+        exit 1
+      fi
       export CAMOFOX_HTTP_API_KEY
     ''}
     exec ${lib.getExe cfg.mcp.package}
@@ -85,6 +89,7 @@ let
 
   startViewer = pkgs.writeShellScript "camoufox-viewer" ''
     set -eu
+    test -s "$CREDENTIALS_DIRECTORY/password"
     ${pkgs.x11vnc}/bin/x11vnc -display ${display} -localhost -rfbport ${toString vncPort} \
       -forever -shared -noxdamage -passwdfile "$CREDENTIALS_DIRECTORY/password" &
     ${pkgs.python3Packages.websockify}/bin/websockify --web ${pkgs.novnc}/share/webapps/novnc \
@@ -254,21 +259,22 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "network.target" ] ++ lib.optional cfg.display.enable "camoufox-display.service";
       requires = lib.optional cfg.display.enable "camoufox-display.service";
-      environment = {
-        HOME = cfg.stateDir;
-        NODE_ENV = "production";
-        CAMOFOX_HOST = "127.0.0.1";
-        CAMOFOX_PORT = toString cfg.server.port;
-        CAMOUFOX_INSTALL_DIR = "${cfg.package}/lib/camoufox";
-        PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";
-        CAMOFOX_COOKIES_DIR = "${cfg.stateDir}/cookies";
-        CAMOFOX_PROFILES_DIR = "${cfg.stateDir}/profiles";
-        CAMOFOX_DOWNLOADS_DIR = "${cfg.stateDir}/downloads";
-        CAMOFOX_TRACES_DIR = "${cfg.stateDir}/traces";
-        CAMOFOX_HEADLESS = lib.boolToString (!cfg.display.enable);
-      }
-      // lib.optionalAttrs cfg.display.enable { DISPLAY = display; }
-      // toEnv cfg.server.settings;
+      environment =
+        toEnv cfg.server.settings
+        // {
+          HOME = cfg.stateDir;
+          NODE_ENV = "production";
+          CAMOFOX_HOST = "127.0.0.1";
+          CAMOFOX_PORT = toString cfg.server.port;
+          CAMOUFOX_INSTALL_DIR = "${cfg.package}/lib/camoufox";
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";
+          CAMOFOX_COOKIES_DIR = "${cfg.stateDir}/cookies";
+          CAMOFOX_PROFILES_DIR = "${cfg.stateDir}/profiles";
+          CAMOFOX_DOWNLOADS_DIR = "${cfg.stateDir}/downloads";
+          CAMOFOX_TRACES_DIR = "${cfg.stateDir}/traces";
+          CAMOFOX_HEADLESS = lib.boolToString (!cfg.display.enable);
+        }
+        // lib.optionalAttrs cfg.display.enable { DISPLAY = display; };
       serviceConfig =
         hardening
         // (if cfg.display.enable then xUnit [ cfg.stateDir ] else { ReadWritePaths = [ cfg.stateDir ]; })
@@ -283,7 +289,8 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "camoufox-server.service" ];
       requires = [ "camoufox-server.service" ];
-      environment = {
+      # settings go first, so they cannot move the checked host or drop the token.
+      environment = toEnv cfg.mcp.settings // {
         HOME = cfg.stateDir;
         NODE_ENV = "production";
         CAMOFOX_TRANSPORT = "http";
@@ -291,8 +298,7 @@ in
         CAMOFOX_HTTP_PORT = toString cfg.mcp.port;
         CAMOFOX_URL = "http://127.0.0.1:${toString cfg.server.port}";
         CAMOFOX_PROFILES_DIR = "${cfg.stateDir}/mcp-profiles";
-      }
-      // toEnv cfg.mcp.settings;
+      };
       serviceConfig = hardening // {
         ExecStart = startMcp;
         ReadWritePaths = [ cfg.stateDir ];

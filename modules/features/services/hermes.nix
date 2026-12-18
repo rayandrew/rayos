@@ -156,7 +156,7 @@ let
           adminUsers = mkOption {
             type = types.listOf types.str;
             default = [ ];
-            description = "Slack user ids that may run every slash command. Empty turns the gate off.";
+            description = "Slack user ids that may run every slash command. Empty turns the gate off, so every user in `allowedUsers` may run every slash command.";
           };
           requireMention = mkOption {
             type = types.bool;
@@ -397,7 +397,7 @@ let
     ''
       mkdir -p ${p}
       install -m 0600 ${mkConfig bot.name (botSettings bot)} ${p}/config.yaml
-      ${lib.optionalString (bot.soul != null) "install -m 0600 ${soulFile bot} ${p}/SOUL.md"}
+      ${if bot.soul != null then "install -m 0600 ${soulFile bot} ${p}/SOUL.md" else "rm -f ${p}/SOUL.md"}
       {
         cat ${envBase bot}
         ${lib.concatImapStrings (i: _: ''
@@ -410,10 +410,15 @@ let
       ${lib.optionalString (bot.authFile != null) ''
         [ -e ${p}/auth.json ] || install -m 0600 "$CREDENTIALS_DIRECTORY/${bot.name}-auth" ${p}/auth.json
       ''}
-      ${lib.optionalString bot.memory.hindsight ''
-        mkdir -p ${p}/hindsight
-        install -m 0600 ${hindsightConfig bot} ${p}/hindsight/config.json
-      ''}
+      ${
+        if bot.memory.hindsight then
+          ''
+            mkdir -p ${p}/hindsight
+            install -m 0600 ${hindsightConfig bot} ${p}/hindsight/config.json
+          ''
+        else
+          "rm -f ${p}/hindsight/config.json"
+      }
       ${prepareHome p}
       rm -f ${p}/gateway.parked
       touch ${p}/.ray-managed
@@ -465,7 +470,7 @@ in
     };
 
     stateDir = mkOption {
-      type = types.str;
+      type = types.strMatching "/var/lib/[^/].*";
       default = "/var/lib/hermes";
       description = "State directory. HERMES_HOME is `.hermes` in it; each bot is `.hermes/profiles/<name>`.";
     };
@@ -542,6 +547,11 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    warnings = lib.concatMap (
+      b:
+      lib.optional (b.slack.adminUsers == [ ] && lib.length b.slack.allowedUsers > 1)
+        "ray.services.hermes.bots.${b.name}.slack.adminUsers is empty, so each of its ${toString (lib.length b.slack.allowedUsers)} allowed users may run every slash command."
+    ) (lib.attrValues cfg.bots);
     assertions = [
       {
         assertion = builtins.all (s: (s.url == null) != (s.command == null)) (

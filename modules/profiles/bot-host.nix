@@ -34,7 +34,7 @@ in
   options.ray.profiles.botHost = {
     enable = lib.mkEnableOption "the bot host profile: Hermes bots with safe defaults";
     memory.enable = lib.mkEnableOption "Hindsight memory for every bot by default";
-    browser.enable = lib.mkEnableOption "the Camoufox browser as the `browser` MCP server; bots opt in with `mcp = [ \"browser\" ]`";
+    browser.enable = lib.mkEnableOption "the Camoufox browser as the `camoufox` MCP server; bots opt in with `mcp = [ \"camoufox\" ]`";
   };
 
   config = mkIf cfg.enable (
@@ -53,6 +53,7 @@ in
               "delegation"
               "skills"
               "kanban"
+              "vision"
             ];
             slack.allowBots = mkDefault "none";
             slack.unauthorizedDm = mkDefault "ignore";
@@ -69,6 +70,11 @@ in
           extraPlugins = [ plugin ];
           extraPythonPackages = [ plugin.client ];
         };
+        # Hermes drops an MCP or memory server that does not answer at its start.
+        systemd.services.hermes = {
+          wants = [ "hindsight.service" ];
+          after = [ "hindsight.service" ];
+        };
         assertions = [
           {
             assertion = isLoopback hindsight.host || hindsight.apiKeyFile != null;
@@ -83,7 +89,11 @@ in
 
       (mkIf cfg.browser.enable {
         ray.services.camoufox.enable = mkDefault true;
-        ray.services.hermes.mcpServers.browser = {
+        systemd.services.hermes = {
+          wants = [ "camoufox-mcp.service" ];
+          after = [ "camoufox-mcp.service" ];
+        };
+        ray.services.hermes.mcpServers.camoufox = {
           url = mkDefault "http://${urlHost camoufox.mcp.host}:${toString camoufox.mcp.port}/mcp";
           headers = mkIf (camoufox.mcp.tokenFile != null) {
             Authorization = mkDefault "Bearer \${${browserTokenVar}}";
@@ -94,8 +104,8 @@ in
         };
         assertions = [
           {
-            assertion = camoufox.mcp.tokenFile == null || hermes.mcpServers.browser.secretFiles != { };
-            message = "ray.profiles.botHost.browser: the Camoufox MCP needs a token, so ray.services.hermes.mcpServers.browser.secretFiles must hold it.";
+            assertion = camoufox.mcp.tokenFile == null || hermes.mcpServers.camoufox.secretFiles != { };
+            message = "ray.profiles.botHost.browser: the Camoufox MCP needs a token, so ray.services.hermes.mcpServers.camoufox.secretFiles must hold it.";
           }
         ];
       })

@@ -112,6 +112,13 @@
               assert root["auth"]["adopt_external_logins"] is False, root
               assert "mcp_servers" not in root, root
 
+          with subtest("the gateway listens only on loopback"):
+              uid = machine.succeed("id -u hermes").strip()
+              mine = [l.split() for l in machine.succeed("ss -Hltune").splitlines() if f" uid:{uid} " in l]
+              print("hermes listeners:", mine)
+              for cols in mine:
+                  assert cols[4].startswith(("127.", "[::1]:")), cols
+
           with subtest("each bot holds only its MCP servers"):
               a, b = conf("alpha"), conf("beta")
               assert list(a["mcp_servers"]) == ["tracker"], a["mcp_servers"]

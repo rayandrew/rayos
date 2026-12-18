@@ -97,6 +97,14 @@ in
         );
         message = "Hindsight settings must use HINDSIGHT_API_* names.";
       }
+      {
+        assertion =
+          cfg.apiKeyFile != null
+          || cfg.host == "localhost"
+          || cfg.host == "::1"
+          || lib.hasPrefix "127." cfg.host;
+        message = "ray.services.hindsight.host beyond loopback needs apiKeyFile.";
+      }
     ];
     users.groups.${cfg.group} = { };
     users.users.${cfg.user} = {
@@ -126,33 +134,35 @@ in
       wantedBy = [ "multi-user.target" ];
       after = dbUnits;
       requires = dbUnits;
-      environment = {
-        HOME = cfg.stateDir;
-        HINDSIGHT_API_HOST = cfg.host;
-        HINDSIGHT_API_PORT = toString cfg.port;
-        HINDSIGHT_API_EMBEDDINGS_PROVIDER = cfg.embeddings.provider;
-        HINDSIGHT_API_RERANKER_PROVIDER = cfg.reranker.provider;
-      }
-      // optionalAttrs (cfg.embeddings.provider == "onnx") {
-        HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_PATH = "${model}/model.onnx";
-        HINDSIGHT_API_EMBEDDINGS_ONNX_TOKENIZER_NAME_OR_PATH = toString model;
-      }
-      // cfg.settings
-      // optionalAttrs localDB {
-        HINDSIGHT_API_DATABASE_URL = "postgresql://${cfg.user}@/${cfg.user}?host=/run/postgresql&port=${toString config.services.postgresql.settings.port}";
-      }
-      // optionalAttrs (cfg.llm.provider != null) {
-        HINDSIGHT_API_LLM_PROVIDER = cfg.llm.provider;
-      }
-      // optionalAttrs (cfg.llm.model != null) {
-        HINDSIGHT_API_LLM_MODEL = cfg.llm.model;
-      }
-      // optionalAttrs (cfg.llm.authFile != null) {
-        HINDSIGHT_API_LLM_CODEX_HOME = "${cfg.stateDir}/codex";
-      }
-      // optionalAttrs (cfg.apiKeyFile != null) {
-        HINDSIGHT_API_TENANT_EXTENSION = "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension";
-      };
+      # settings go first, so they cannot move the checked host or the database.
+      environment =
+        cfg.settings
+        // {
+          HOME = cfg.stateDir;
+          HINDSIGHT_API_HOST = cfg.host;
+          HINDSIGHT_API_PORT = toString cfg.port;
+          HINDSIGHT_API_EMBEDDINGS_PROVIDER = cfg.embeddings.provider;
+          HINDSIGHT_API_RERANKER_PROVIDER = cfg.reranker.provider;
+        }
+        // optionalAttrs (cfg.embeddings.provider == "onnx") {
+          HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_PATH = "${model}/model.onnx";
+          HINDSIGHT_API_EMBEDDINGS_ONNX_TOKENIZER_NAME_OR_PATH = toString model;
+        }
+        // optionalAttrs localDB {
+          HINDSIGHT_API_DATABASE_URL = "postgresql://${cfg.user}@/${cfg.user}?host=/run/postgresql&port=${toString config.services.postgresql.settings.port}";
+        }
+        // optionalAttrs (cfg.llm.provider != null) {
+          HINDSIGHT_API_LLM_PROVIDER = cfg.llm.provider;
+        }
+        // optionalAttrs (cfg.llm.model != null) {
+          HINDSIGHT_API_LLM_MODEL = cfg.llm.model;
+        }
+        // optionalAttrs (cfg.llm.authFile != null) {
+          HINDSIGHT_API_LLM_CODEX_HOME = "${cfg.stateDir}/codex";
+        }
+        // optionalAttrs (cfg.apiKeyFile != null) {
+          HINDSIGHT_API_TENANT_EXTENSION = "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension";
+        };
       serviceConfig = {
         User = cfg.user;
         Group = cfg.group;
@@ -166,7 +176,23 @@ in
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;
+        PrivateDevices = true;
         ReadWritePaths = [ cfg.stateDir ];
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectKernelLogs = true;
+        ProtectControlGroups = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        RestrictSUIDSGID = true;
+        RestrictRealtime = true;
+        LockPersonality = true;
+        CapabilityBoundingSet = "";
+        RestrictAddressFamilies = [
+          "AF_UNIX"
+          "AF_INET"
+          "AF_INET6"
+        ];
         LoadCredential =
           optional (cfg.apiKeyFile != null) "tenant:${cfg.apiKeyFile}"
           ++ optional (cfg.llm.apiKeyFile != null) "llm:${cfg.llm.apiKeyFile}"

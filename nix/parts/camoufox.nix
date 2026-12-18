@@ -11,30 +11,40 @@
       dir = ../../modules/features/services/_camoufox;
       module = ../../modules/features/services/camoufox.nix;
       token = "0123456789abcdef0123456789abcdef";
+      machine =
+        settings:
+        inputs.nixpkgs.lib.nixosSystem {
+          modules = [
+            module
+            {
+              nixpkgs.hostPlatform = pkgs.stdenv.hostPlatform.system;
+              boot.loader.grub.enable = false;
+              fileSystems."/" = {
+                device = "none";
+                fsType = "tmpfs";
+              };
+              system.stateVersion = "26.11";
+              ray.services.camoufox = {
+                enable = true;
+              }
+              // settings;
+            }
+          ];
+        };
       # The failed assertion messages of a machine with these camoufox settings.
       failures =
-        settings:
+        settings: map (a: a.message) (lib.filter (a: !a.assertion) (machine settings).config.assertions);
+      # Raw settings may not move a listener off the host that the assertions checked.
+      hostsKept =
         let
-          machine = inputs.nixpkgs.lib.nixosSystem {
-            modules = [
-              module
-              {
-                nixpkgs.hostPlatform = pkgs.stdenv.hostPlatform.system;
-                boot.loader.grub.enable = false;
-                fileSystems."/" = {
-                  device = "none";
-                  fsType = "tmpfs";
-                };
-                system.stateVersion = "26.11";
-                ray.services.camoufox = {
-                  enable = true;
-                }
-                // settings;
-              }
-            ];
-          };
+          s =
+            (machine {
+              mcp.settings.CAMOFOX_HTTP_HOST = "0.0.0.0";
+              server.settings.CAMOFOX_HOST = "0.0.0.0";
+            }).config.systemd.services;
         in
-        map (a: a.message) (lib.filter (a: !a.assertion) machine.config.assertions);
+        s.camoufox-mcp.environment.CAMOFOX_HTTP_HOST == "127.0.0.1"
+        && s.camoufox-server.environment.CAMOFOX_HOST == "127.0.0.1";
       cases = {
         defaults = {
           settings = { };
@@ -69,11 +79,12 @@
       };
 
       checks.camoufox-assertions = pkgs.runCommand "ray-camoufox-assertions" { } (
-        if wrong == { } then
+        if wrong == { } && hostsKept then
           "touch $out"
         else
           ''
             echo "cases with the wrong assertions: ${lib.concatStringsSep ", " (lib.attrNames wrong)}"
+            echo "raw settings kept the checked hosts: ${lib.boolToString hostsKept}"
             exit 1
           ''
       );

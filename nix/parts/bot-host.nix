@@ -24,7 +24,7 @@ let
         botDefaults.model.provider = lib.mkDefault "example-provider";
         bots.alpha = {
           model.id = "example-model";
-          mcp = [ "browser" ];
+          mcp = [ "camoufox" ];
         };
         bots.beta = {
           model.id = "example-model";
@@ -90,18 +90,30 @@ in
             "camoufox enabled" = c.ray.services.camoufox.enable;
             "alpha has memory" = h.bots.alpha.memory.hindsight;
             "beta has no memory" = !h.bots.beta.memory.hindsight;
-            "alpha keeps the safe toolsets off" = builtins.elem "terminal" h.bots.alpha.disabledToolsets;
+            "alpha keeps the safe toolsets off" =
+              lib.sort lib.lessThan h.bots.alpha.disabledToolsets == [
+                "browser"
+                "code_execution"
+                "computer_use"
+                "cronjob"
+                "delegation"
+                "file"
+                "kanban"
+                "skills"
+                "terminal"
+                "vision"
+              ];
             "beta keeps its own toolsets" = h.bots.beta.disabledToolsets == [ "terminal" ];
             "hermes points at hindsight" = h.hindsight.url == "http://127.0.0.1:8888";
             "the hindsight key reaches hermes" = h.hindsight.apiKeyFile == "/run/secrets/hindsight-key";
             "the plugin is linked" = map lib.getName h.extraPlugins == [ "hindsight" ];
-            "the browser url" = h.mcpServers.browser.url == "http://127.0.0.1:8900/mcp";
+            "the browser url" = h.mcpServers.camoufox.url == "http://127.0.0.1:8900/mcp";
             "the browser token" =
-              h.mcpServers.browser.secretFiles == {
+              h.mcpServers.camoufox.secretFiles == {
                 CAMOUFOX_MCP_TOKEN = "/run/secrets/browser-token";
               };
             "the browser header" =
-              h.mcpServers.browser.headers == {
+              h.mcpServers.camoufox.headers == {
                 Authorization = "Bearer \${CAMOUFOX_MCP_TOKEN}";
               };
             "no ray.user" = !(c ? ray.user);
