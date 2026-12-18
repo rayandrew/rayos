@@ -30,7 +30,15 @@ init_svc_ensure() {
 init_svc_remove() {
   if [ -L "/var/service/ray-$1" ]; then
     sv down "/var/service/ray-$1" >/dev/null 2>&1 || true
-    rm -f "/var/service/ray-$1"
+    sv exit "/var/service/ray-$1" >/dev/null 2>&1 || true
+    rm -f "/var/service/ray-$1" || return 1
   fi
+  # Wait for the supervisor to exit, or it writes into the folder while rm runs.
+  i=0
+  while sv status "/etc/sv/ray-$1" >/dev/null 2>&1; do
+    i=$((i + 1))
+    [ "$i" -lt 30 ] || return 1
+    sleep 1
+  done
   rm -rf "/etc/sv/ray-$1"
 }
