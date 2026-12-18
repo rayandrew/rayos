@@ -66,7 +66,8 @@ pm_source_add() {
   line=$s_uri
   [ "$s_tag" = - ] || line="@$s_tag $s_uri"
   apk_without "$1" | awk -v m="# ray-box source $1" -v l="$line" '{ print } END { print m; print l }' |
-    write_source /etc/apk/repositories
+    write_source /etc/apk/repositories || return 1
+  key_use "$1" "$s_keyname"
 }
 
 pm_source_remove() {

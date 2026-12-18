@@ -55,7 +55,8 @@ pm_unhold() {
 pm_source_add() {
   read_meta "$2" || return 1
   key_file "$1" "$s_keyname" "/var/db/xbps/keys/$s_keyname" "$2/key" || return 1
-  printf 'repository=%s\n' "$s_uri" | write_source "/etc/xbps.d/ray-$1.conf"
+  printf 'repository=%s\n' "$s_uri" | write_source "/etc/xbps.d/ray-$1.conf" || return 1
+  key_use "$1" "$s_keyname"
 }
 
 pm_source_remove() {

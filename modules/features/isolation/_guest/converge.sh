@@ -464,7 +464,12 @@ converge_services() {
     [ -n "$n" ] || continue
     has "$n" "$next" && continue
     has "$n" "$B/services.tsv" && continue
-    init_svc_remove "$n" || fail "stopping service $n failed"
+    if ! init_svc_remove "$n"; then
+      # Keep the record, so the next run stops and removes the service again.
+      fail "stopping service $n failed"
+      printf '%s\t%s\t%s\n' "$n" "$hash" "$restart" >>"$next"
+      continue
+    fi
     if [ -e "$S/services/$n" ]; then
       gone=1
       while IFS= read -r dest; do

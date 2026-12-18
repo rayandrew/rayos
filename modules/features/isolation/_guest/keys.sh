@@ -3,7 +3,8 @@
 # S/keys/NAME.owned marks a key that rayos added. S/keys/src-SOURCE names the key of a source.
 # shellcheck shell=sh disable=SC2154 # S comes from converge.sh
 
-# key_file SOURCE NAME DEST KEYFILE: puts the key file of a source in place.
+# key_file SOURCE NAME DEST KEYFILE: puts the key file of a source in place. The adapter calls
+# key_use only after the source is written, so a failed add keeps the old key in use.
 key_file() {
   mkdir -p "$S/keys" || return 1
   if [ -e "$3" ] && { [ ! -e "$S/keys/$2.owned" ] || key_used_by_other "$1" "$2"; }; then
@@ -16,7 +17,6 @@ key_file() {
     write_source "$3" <"$4" || return 1
     : >"$S/keys/$2.owned" || return 1
   fi
-  key_use "$1" "$2"
 }
 
 # key_use SOURCE NAME: records that the source uses the key NAME now.
@@ -40,6 +40,7 @@ key_used_by_other() {
 # key_sweep: deletes each key that rayos added and no source uses, with the adapter's
 # pm_key_delete. A key that fails to go keeps its mark, so the next run tries again.
 key_sweep() {
+  rc=0
   for m in "$S"/keys/*.owned; do
     [ -e "$m" ] || continue
     name=$(basename "$m" .owned)
@@ -48,7 +49,8 @@ key_sweep() {
       rm -f "$m"
     else
       echo "ray-box: removing the key $name failed" >&2
-      return 1
+      rc=1
     fi
   done
+  return "$rc"
 }

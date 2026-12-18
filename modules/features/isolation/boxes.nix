@@ -1046,20 +1046,19 @@ let
       ) (lib.attrValues c.sources)) "a key `filename` is a plain file name and a `fingerprint` is hex.")
       (check (
         let
-          keyId =
-            s:
-            if s.key.filename != null then
-              s.key.filename
-            else if s.key.fingerprint != null then
-              lib.toUpper s.key.fingerprint
-            else
-              null;
           ids = lib.concatMap (
             s:
-            lib.optional (s.key != null && keyId s != null) {
-              id = keyId s;
-              inherit (s.key) sha256;
-            }
+            map
+              (id: {
+                inherit id;
+                inherit (s.key) sha256;
+              })
+              (
+                lib.optionals (s.key != null) (
+                  lib.optional (s.key.filename != null) "file:${s.key.filename}"
+                  ++ lib.optional (s.key.fingerprint != null) "fpr:${lib.toUpper s.key.fingerprint}"
+                )
+              )
           ) (lib.attrValues c.sources);
         in
         lib.all (a: lib.all (b: a.id != b.id || a.sha256 == b.sha256) ids) ids
