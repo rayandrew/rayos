@@ -45,7 +45,9 @@ pm_unpin() {
 pm_hold() {
   xbps-pkgdb -m hold "$1"
 }
+# The hold lives in the package database, so a package that is gone has none.
 pm_unhold() {
+  pm_installed "$1" || return 0
   xbps-pkgdb -m unhold "$1"
 }
 

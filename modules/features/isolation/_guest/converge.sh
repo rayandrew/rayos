@@ -232,7 +232,11 @@ converge_packages() {
       if pm_unhold "$n"; then h=0; else fail "unhold $n failed"; fi
     fi
     rec=$(printf '%s\t%s\t%s\t%s' "$n" "$owned" "$v" "$h")
-    # A removal takes its pin and hold along, and a package that is gone has none to keep.
+    # apt and pacman keep pins and holds in their own files, which outlive the package.
+    if { [ "$v" != - ] || [ "$h" = 1 ]; } && { [ "$PM" = apt ] || [ "$PM" = pacman ]; }; then
+      printf '%s\n' "$rec" >>"$keep"
+    fi
+    # Elsewhere a removal takes its pin and hold along, and a package that is gone has none.
     # apk and xbps cannot unpin or unhold such a package, so waiting for that never ends.
     if ! pm_installed "$n"; then
       continue
@@ -250,7 +254,7 @@ converge_packages() {
       cat "$pruning" >>"$keep"
     fi
   fi
-  cat "$keep" >>"$saved"
+  sort -u "$keep" >>"$saved"
   rm -f "$want" "$keep" "$pruning" "$next"
   mv -f "$saved" "$S/packages.tsv"
 }

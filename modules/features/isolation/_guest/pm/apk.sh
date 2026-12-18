@@ -41,8 +41,14 @@ pm_remove() {
 pm_pin() {
   apk add "$1=$2"
 }
+# A package that is gone loses only its world line, so apk add does not bring it back.
 pm_unpin() {
-  apk add "$1"
+  if pm_installed "$1"; then
+    apk add "$1"
+  else
+    awk -v p="$1" '{ x = $0; sub(/[=<>~].*/, "", x) } x != p' /etc/apk/world >/etc/apk/world.ray &&
+      mv -f /etc/apk/world.ray /etc/apk/world
+  fi
 }
 
 pm_hold() {
