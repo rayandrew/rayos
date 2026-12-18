@@ -49,6 +49,38 @@ held() {
     *) return 1 ;;
   esac
 }
+# Does the matrix source of this package manager exist? See `sources` in box-matrix.nix.
+has_source() {
+  case $pm in
+    apt) bx test -e /etc/apt/sources.list.d/ray-tailscale.sources ;;
+    dnf) bx test -e /etc/yum.repos.d/ray-tailscale.repo ;;
+    pacman) bx test -e /etc/pacman.d/ray-repo-archzfs.conf ;;
+    apk) bx grep -qx '# ray-box source testing' /etc/apk/repositories ;;
+    xbps) bx test -e /etc/xbps.d/ray-nonfree.conf ;;
+  esac
+}
+# The distro's own key, which the apk and xbps sources use and which must outlive them.
+own_key() {
+  case $pm in
+    apk) echo /etc/apk/keys/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub ;;
+    xbps) echo /var/db/xbps/keys/60:ae:0c:d6:f0:95:17:80:bc:93:46:7a:89:af:a3:2d.plist ;;
+  esac
+}
+# The version the mirror offers now, so the pin test never names a version that is gone.
+candidate() {
+  case $pm in
+    apt) gsh 'apt-cache policy "$1" | awk "/Candidate:/ { print \$2 }"' "$1" ;;
+    apk) gsh 'apk policy "$1" | sed -n "2s/^ *\(.*\):$/\1/p"' "$1" ;;
+    dnf) gsh 'dnf -q repoquery --latest-limit=1 --qf "%{evr}\n" "$1" | tail -1' "$1" ;;
+  esac
+}
+pinned() {
+  case $pm in
+    apt) bx test -e "/etc/apt/preferences.d/ray-$1" ;;
+    apk) gsh 'grep -q "^$1=" /etc/apk/world' "$1" ;;
+    dnf) bx dnf versionlock list 2>/dev/null | grep -q "$1" ;;
+  esac
+}
 # Is a process with this command line running?
 running() {
   gsh 'for p in /proc/[0-9]*; do
@@ -154,8 +186,10 @@ bx rm /etc/ray-clash
 bx id -nG rmuser | grep -qw rmgroup || fail "rmuser is not in rmgroup"
 bx su -l -s /bin/sh "$u" -c 'sudo -n true' || fail "$u has no sudo"
 [ "$(bx cat "/home/$u/hello")" = hi ] || fail "the hello tool did not run as $u"
-if [ "$pm" = apt ]; then
-  bx test -e /etc/apt/sources.list.d/ray-tailscale.sources || fail "the apt source is missing"
+has_source || fail "the $pm source is missing"
+if [ "$pm" = pacman ]; then
+  bx pacman-key --list-keys DDF7DB817396A49B2A2723F7403BD972F75D9D76 >/dev/null 2>&1 ||
+    fail "the pacman source key is missing"
 fi
 if [ "$init" != systemd ]; then
   wait_running /usr/sbin/tailscaled || fail "tailscaled does not run"
@@ -212,8 +246,30 @@ bx test ! -e "$(unit_file)" || fail "the web unit file is still there"
 sleep 2
 [ -z "$(web_pid)" ] || fail "the web service still runs"
 if running /usr/sbin/tailscaled; then fail "tailscaled still runs"; fi
-if [ "$pm" = apt ]; then
-  bx test ! -e /etc/apt/sources.list.d/ray-tailscale.sources || fail "the apt source is still there"
+if has_source; then fail "the $pm source is still there"; fi
+if [ -n "$(own_key)" ]; then
+  bx test -e "$(own_key)" || fail "removing the source took the distro's own key"
 fi
+if [ "$pm" = pacman ] && bx pacman-key --list-keys DDF7DB817396A49B2A2723F7403BD972F75D9D76 >/dev/null 2>&1; then
+  fail "the pacman source key is still there"
+fi
+
+case $pm in apt | apk | dnf)
+  step "pin a version"
+  ver=$(candidate tree)
+  [ -n "$ver" ] || fail "no candidate version of tree"
+  # The pin bundle is bundle b with tree pinned, so going back to b unpins and prunes it.
+  gsh 'rm -rf "$1/pin" && cp -r "$1/bundle" "$1/pin" && printf "tree\t%s\t0\n" "$2" >>"$1/pin/packages.tsv"' "$d" "$ver"
+  bx sh "$d/pin/converge.sh" "$d/pin" full || fail "converge with a pin failed"
+  has_pkg tree || fail "the pinned tree is not installed"
+  pinned tree || fail "tree is not pinned"
+  if [ "$pm" = apt ]; then
+    [ "$(bx dpkg-query -W -f '${Version}' tree)" = "$ver" ] || fail "tree is not at $ver"
+  fi
+  converge || fail "converge b after the pin failed"
+  if pinned tree; then fail "tree is still pinned"; fi
+  if has_pkg tree; then fail "prune left the pinned tree"; fi
+  ;;
+esac
 
 echo "PASS $kind"

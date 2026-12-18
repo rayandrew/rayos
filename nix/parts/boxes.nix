@@ -245,7 +245,7 @@
         pkgs.runCommand "box-guest-shellcheck" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
           cd ${g}
           shellcheck -s sh converge.sh env-exec.sh users.sh pm/*.sh init/*.sh
-          shellcheck -s bash ${./box-matrix.sh}
+          shellcheck -s bash ${./box-matrix.sh} ${./box-features.sh}
           touch $out
         '';
       # The VM test has no internet, so it cannot run the default setup.
