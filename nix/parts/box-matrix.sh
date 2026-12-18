@@ -270,7 +270,10 @@ case $pm in apt | apk | dnf)
   pinned tree || fail "tree is not pinned"
   case $pm in
     apt) [ "$(bx dpkg-query -W -f '${Version}' tree)" = "$ver" ] || fail "tree is not at $ver" ;;
-    apk) bx grep -qx "tree=$ver" /etc/apk/world || fail "the world file does not pin tree=$ver" ;;
+    apk)
+      bx grep -qx "tree=$ver" /etc/apk/world || fail "the world file does not pin tree=$ver"
+      bx apk list -I tree | grep -q "^tree-$ver " || fail "tree $ver is not installed"
+      ;;
     # rpm leaves out the epoch when it is 0.
     dnf) [ "$(bx rpm -q --qf '%{evr}' tree)" = "${ver#0:}" ] || fail "tree is not at $ver" ;;
   esac
