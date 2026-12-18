@@ -1,6 +1,7 @@
 # Default setup of a ray box on a systemd distro: Debian, Ubuntu, Fedora or Arch.
 # The host runs it as root at the first start and after each change, so every step must be safe to run again.
 # Only /home survives ray-box rebuild, so state that must last lives there.
+# A box with `os` runs it as its features step, after converge made the user.
 # shellcheck shell=bash
 user=$RAY_BOX_USER
 
@@ -11,17 +12,20 @@ done
 
 case $RAY_BOX_PACKAGE_MANAGER in
   apt)
-    base=(ca-certificates curl gnupg git sudo openssh-client jq ripgrep unzip
+    base=(ca-certificates curl sudo)
+    dev=(gnupg git openssh-client jq ripgrep unzip
       build-essential python3 python3-venv nodejs npm chromium xvfb x11vnc)
     docker=(docker.io docker-cli)
     ;;
   dnf)
-    base=(ca-certificates curl gnupg2 git sudo openssh-clients jq ripgrep unzip
+    base=(ca-certificates curl sudo)
+    dev=(gnupg2 git openssh-clients jq ripgrep unzip
       gcc gcc-c++ make python3 nodejs npm chromium xorg-x11-server-Xvfb x11vnc)
     docker=(moby-engine iptables-nft)
     ;;
   pacman)
-    base=(ca-certificates curl gnupg git sudo openssh jq ripgrep unzip
+    base=(ca-certificates curl sudo)
+    dev=(gnupg git openssh jq ripgrep unzip
       base-devel python nodejs npm chromium xorg-server-xvfb x11vnc)
     docker=(docker)
     ;;
@@ -30,6 +34,9 @@ case $RAY_BOX_PACKAGE_MANAGER in
     exit 1
     ;;
 esac
+if [ "$RAY_BOX_DEV_TOOLS" = 1 ]; then
+  base+=("${dev[@]}")
+fi
 # Ubuntu's chromium is a snap stub, and snaps do not run in the box.
 if grep -qx 'ID=ubuntu' /etc/os-release; then
   keep=()
@@ -66,18 +73,21 @@ EOF
   systemctl restart tailscaled
 fi
 
-if ! id "$user" >/dev/null 2>&1; then
-  useradd --uid 1000 --create-home --shell /bin/bash "$user"
-fi
-printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$user" >"/etc/sudoers.d/$user"
-chmod 0440 "/etc/sudoers.d/$user"
-if ! grep -Eq '^[@#]includedir /etc/sudoers.d' /etc/sudoers; then
-  echo '@includedir /etc/sudoers.d' >>/etc/sudoers
-fi
-# Login shells find what user installs put in ~/.local/bin.
-cat >/etc/profile.d/ray-box.sh <<'EOF'
+# A box with `os` gets its user and this file from converge.
+if [ "$RAY_BOX_CONVERGE" != 1 ]; then
+  if ! id "$user" >/dev/null 2>&1; then
+    useradd --uid 1000 --create-home --shell /bin/bash "$user"
+  fi
+  printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$user" >"/etc/sudoers.d/$user"
+  chmod 0440 "/etc/sudoers.d/$user"
+  if ! grep -Eq '^[@#]includedir /etc/sudoers.d' /etc/sudoers; then
+    echo '@includedir /etc/sudoers.d' >>/etc/sudoers
+  fi
+  # Login shells find what user installs put in ~/.local/bin.
+  cat >/etc/profile.d/ray-box.sh <<'EOF'
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH=$HOME/.local/bin:$PATH ;; esac
 EOF
+fi
 
 if [ "$RAY_BOX_DOCKER" = 1 ]; then
   # Fedora's iptables uses the legacy backend, which the host kernel lacks, so Docker cannot make its NAT chain.
