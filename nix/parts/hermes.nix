@@ -143,12 +143,20 @@
               def sign_in(password):
                   body = json.dumps({"provider": "basic", "username": "owner", "password": password})
                   return machine.succeed(
-                      "curl -s -o /dev/null -w '%{http_code}' -H 'Host: bots.example.test' -H 'X-Forwarded-Proto: https'"
+                      "curl -s -D /tmp/headers -o /dev/null -w '%{http_code}' -H 'Host: bots.example.test' -H 'X-Forwarded-Proto: https'"
                       " -H 'Origin: https://bots.example.test' -H 'Content-Type: application/json'"
                       f" --data '{body}' http://127.0.0.1:9120/auth/password-login"
                   ).strip()
               assert sign_in("wrong") == "401", "a wrong password signed in"
               assert sign_in(f"pw-S3CR3T-{4000 + 242}") == "200", "the right password did not sign in"
+              # The cookies go back by hand, because curl keeps Secure cookies off plain http.
+              cookies = machine.succeed("sed -n 's/^[Ss]et-[Cc]ookie: \\([^;]*\\).*/\\1/p' /tmp/headers | paste -sd ';'").strip()
+              assert cookies, "the sign-in set no cookie"
+              code = machine.succeed(
+                  "curl -s -o /dev/null -w '%{http_code}' -H 'Host: bots.example.test' -H 'X-Forwarded-Proto: https'"
+                  f" -H 'Cookie: {cookies}' http://127.0.0.1:9120/api/config"
+              ).strip()
+              assert code == "200", f"a signed-in API call got {code}"
               pid = machine.succeed("systemctl show -P MainPID hermes.service").strip()
               machine.succeed(f"tr '\\0' '\\n' < /proc/{pid}/environ | grep -qx HERMES_DASHBOARD_BASIC_AUTH_USERNAME=owner")
 
