@@ -609,12 +609,16 @@ in
     ) bots;
     assertions = [
       {
+        # The rendered block, because `settings` can override the options.
         assertion =
-          !cfg.webapp.enable
+          let
+            w = rootSettings.webapp or { };
+          in
+          !(w.enabled or false)
           || cfg.webapp.signInFile != null
           || (
-            cfg.webapp.publicUrl == ""
-            && builtins.elem cfg.webapp.host [
+            (w.public_url or "") == ""
+            && builtins.elem (w.host or "127.0.0.1") [
               "127.0.0.1"
               "::1"
               "localhost"
@@ -700,7 +704,9 @@ in
         ExecStartPre = render;
         ExecStart = "${package}/bin/hermes gateway run";
         LoadCredential = lib.flatten credentials;
-        EnvironmentFile = lib.optional (cfg.webapp.signInFile != null) cfg.webapp.signInFile;
+        EnvironmentFile = lib.optional (
+          cfg.webapp.enable && cfg.webapp.signInFile != null
+        ) cfg.webapp.signInFile;
         Restart = "always";
         RestartSec = 5;
         UMask = "0077";
