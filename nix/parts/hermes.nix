@@ -31,6 +31,13 @@
                 printf 'TRACKER_TOKEN=tracker-%s\n' "$m" > tracker
                 printf 'key-%s\n' "$m" > tracker-key
                 printf 'BETA_KEY=beta-%s\n' "$m" > beta-env
+                # The same scrypt hash that hash_password prints.
+                h=$(${pkgs.python3}/bin/python3 -c 'import base64, hashlib, os, sys
+                s = os.urandom(16)
+                d = hashlib.scrypt(sys.argv[1].encode(), salt=s, n=16384, r=8, p=1, dklen=32)
+                print("scrypt$16384$8$1$" + base64.b64encode(s).decode() + "$" + base64.b64encode(d).decode())' "pw-$m")
+                printf 'HERMES_DASHBOARD_BASIC_AUTH_USERNAME=owner\nHERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH=%s\nHERMES_DASHBOARD_BASIC_AUTH_SECRET=%s\n' \
+                  "$h" "$(head -c 48 /dev/urandom | base64 | tr -d '\n/+=')" > webapp
                 chmod 0400 *
               '';
             };
@@ -78,8 +85,15 @@
                 ];
                 environmentFiles = [ "/run/test-secrets/beta-env" ];
               };
+              login.enable = true;
+              webapp = {
+                enable = true;
+                publicUrl = "https://bots.example.test";
+                signInFile = "/run/test-secrets/webapp";
+              };
             };
 
+            environment.systemPackages = [ pkgs.curl ];
             virtualisation.memorySize = 2048;
             system.stateVersion = "26.11";
           };
@@ -119,6 +133,41 @@
               assert mine, "no hermes listener found"
               for cols in mine:
                   assert cols[4].startswith(("127.", "[::1]:")), cols
+
+          with subtest("the gateway serves the Webapp with the sign-in from the file"):
+              assert root["webapp"] == {"enabled": True, "host": "127.0.0.1", "port": 9120, "public_url": "https://bots.example.test"}, root["webapp"]
+              machine.wait_until_succeeds("curl -sf -o /dev/null http://127.0.0.1:9120/", timeout=120)
+              # As Tailscale Serve sends it: the public host, and no session, so the API is shut.
+              code = machine.succeed("curl -s -o /dev/null -w '%{http_code}' -H 'Host: bots.example.test' -H 'X-Forwarded-Proto: https' http://127.0.0.1:9120/api/config").strip()
+              assert code in ("401", "403"), code
+              def sign_in(password):
+                  body = json.dumps({"provider": "basic", "username": "owner", "password": password})
+                  return machine.succeed(
+                      "curl -s -D /tmp/headers -o /dev/null -w '%{http_code}' -H 'Host: bots.example.test' -H 'X-Forwarded-Proto: https'"
+                      " -H 'Origin: https://bots.example.test' -H 'Content-Type: application/json'"
+                      f" --data '{body}' http://127.0.0.1:9120/auth/password-login"
+                  ).strip()
+              assert sign_in("wrong") == "401", "a wrong password signed in"
+              assert sign_in(f"pw-S3CR3T-{4000 + 242}") == "200", "the right password did not sign in"
+              # The cookies go back by hand, because curl keeps Secure cookies off plain http.
+              cookies = machine.succeed("sed -n 's/^[Ss]et-[Cc]ookie: \\([^;]*\\).*/\\1/p' /tmp/headers | paste -sd ';'").strip()
+              assert cookies, "the sign-in set no cookie"
+              code = machine.succeed(
+                  "curl -s -o /dev/null -w '%{http_code}' -H 'Host: bots.example.test' -H 'X-Forwarded-Proto: https'"
+                  f" -H 'Cookie: {cookies}' http://127.0.0.1:9120/api/config"
+              ).strip()
+              assert code == "200", f"a signed-in API call got {code}"
+              pid = machine.succeed("systemctl show -P MainPID hermes.service").strip()
+              machine.succeed(f"tr '\\0' '\\n' < /proc/{pid}/environ | grep -qx HERMES_DASHBOARD_BASIC_AUTH_USERNAME=owner")
+
+          with subtest("a login as the gateway's user reaches the gateway, as Desktop does over SSH"):
+              assert machine.succeed("getent passwd hermes").strip().endswith("/bin/bash"), "no login shell"
+              probe = json.loads(machine.succeed("su - hermes -c 'hermes gateway tickets --probe --json'"))
+              print("tickets probe:", probe)
+              assert probe.get("protocol") == 1, probe
+              # Nix owns the config, so the login's CLI must refuse to change it.
+              out = machine.succeed("su - hermes -c 'hermes config set model.default other' 2>&1")
+              assert "managed by nixos" in out, out
 
           with subtest("each bot holds only its MCP servers"):
               a, b = conf("alpha"), conf("beta")
