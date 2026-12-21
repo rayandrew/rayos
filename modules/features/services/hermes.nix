@@ -323,10 +323,26 @@ let
       // lib.optionalAttrs bot.memory.hindsight { memory.provider = "hindsight"; }
     ) bot.settings;
 
-  rootSettings = lib.recursiveUpdate {
-    gateway.multiplex_profiles = true;
-    auth.adopt_external_logins = false;
-  } cfg.settings;
+  rootSettings = lib.recursiveUpdate (
+    {
+      gateway.multiplex_profiles = true;
+      auth.adopt_external_logins = false;
+    }
+    // lib.optionalAttrs cfg.webapp.enable {
+      webapp = {
+        enabled = true;
+        inherit (cfg.webapp) host port;
+      }
+      // lib.optionalAttrs (cfg.webapp.publicUrl != "") { public_url = cfg.webapp.publicUrl; };
+    }
+  ) cfg.settings;
+
+  # The CLI as the gateway's user sees it, so a login never edits the config that Nix owns.
+  loginHermes = pkgs.writeShellScriptBin "hermes" ''
+    umask 0077
+    export HERMES_HOME=${home} HERMES_MANAGED=true
+    exec ${package}/bin/hermes "$@"
+  '';
 
   # Hermes reads an unstamped config.yaml as version 0 on every boot and cannot stamp it itself in managed mode.
   mkConfig =
@@ -544,6 +560,45 @@ in
       default = { };
       description = "Raw config.yaml of the default profile, merged over what rayos renders.";
     };
+
+    login.enable = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Give the gateway's user a login shell with a `hermes` command on its PATH, so the Hermes Desktop app can attach to the gateway over SSH as that user. Who may log in is the SSH server's choice.";
+    };
+
+    webapp = {
+      enable = mkOption {
+        type = types.bool;
+        default = false;
+        description = "Serve the Webapp, the Desktop app in a browser, from the gateway.";
+      };
+
+      host = mkOption {
+        type = types.str;
+        default = "127.0.0.1";
+        description = "Address the Webapp listens on: a loopback address, a wildcard or one address of this machine, such as its tailnet address. Any address but loopback needs `signInFile`.";
+      };
+
+      publicUrl = mkOption {
+        type = types.str;
+        default = "";
+        example = "https://bots.example.ts.net";
+        description = "Address that a proxy, such as Tailscale Serve, gives the Webapp at. It turns on the sign-in on a loopback listener too, so it needs `signInFile`.";
+      };
+
+      port = mkOption {
+        type = types.port;
+        default = 9120;
+        description = "Port of the Webapp.";
+      };
+
+      signInFile = mkOption {
+        type = types.nullOr secretPath;
+        default = null;
+        description = "Environment file with the Webapp sign-in: `HERMES_DASHBOARD_BASIC_AUTH_USERNAME`, `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH` (scrypt, from `plugins.dashboard_auth.basic.hash_password`) and `HERMES_DASHBOARD_BASIC_AUTH_SECRET` (32 random bytes or more, so a sign-in lasts across restarts).";
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -553,6 +608,20 @@ in
         "ray.services.hermes.bots.${b.name}.slack.adminUsers is empty, so each of its ${toString (lib.length b.slack.allowedUsers)} allowed users may run every slash command."
     ) bots;
     assertions = [
+      {
+        assertion =
+          !cfg.webapp.enable
+          || cfg.webapp.signInFile != null
+          || (
+            cfg.webapp.publicUrl == ""
+            && builtins.elem cfg.webapp.host [
+              "127.0.0.1"
+              "::1"
+              "localhost"
+            ]
+          );
+        message = "ray.services.hermes.webapp: a host other than loopback or a publicUrl needs signInFile.";
+      }
       {
         assertion = builtins.all (s: (s.url == null) != (s.command == null)) (
           lib.attrValues cfg.mcpServers
@@ -597,6 +666,10 @@ in
       isSystemUser = true;
       inherit (cfg) group;
       home = cfg.stateDir;
+    }
+    // lib.optionalAttrs cfg.login.enable {
+      shell = pkgs.bashInteractive;
+      packages = [ loginHermes ];
     };
     users.groups.${cfg.group} = { };
 
@@ -627,6 +700,7 @@ in
         ExecStartPre = render;
         ExecStart = "${package}/bin/hermes gateway run";
         LoadCredential = lib.flatten credentials;
+        EnvironmentFile = lib.optional (cfg.webapp.signInFile != null) cfg.webapp.signInFile;
         Restart = "always";
         RestartSec = 5;
         UMask = "0077";
