@@ -108,6 +108,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y incus
           sudo incus admin init --auto
+          # No IPv6, as on the rayos bridge. The runner has no IPv6 route.
+          sudo incus network set incusbr0 ipv6.address none
           sudo iptables -P FORWARD ACCEPT
 
       - name: Converge ${{ matrix.kind }}
@@ -166,6 +168,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y incus
           sudo incus admin init --auto
+          # No IPv6, as on the rayos bridge. The runner has no IPv6 route.
+          sudo incus network set incusbr0 ipv6.address none
           sudo iptables -P FORWARD ACCEPT
 
       - name: Converge the features
