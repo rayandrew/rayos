@@ -336,6 +336,9 @@ let
       // lib.optionalAttrs (cfg.webapp.publicUrl != "") { public_url = cfg.webapp.publicUrl; };
     }
   ) cfg.settings;
+  # The rendered block, because `settings` can override the options.
+  webappRendered = rootSettings.webapp or { };
+  webappOn = webappRendered.enabled or false;
 
   # The CLI as the gateway's user sees it, so a login never edits the config that Nix owns.
   loginHermes = pkgs.writeShellScriptBin "hermes" ''
@@ -609,16 +612,12 @@ in
     ) bots;
     assertions = [
       {
-        # The rendered block, because `settings` can override the options.
         assertion =
-          let
-            w = rootSettings.webapp or { };
-          in
-          !(w.enabled or false)
+          !webappOn
           || cfg.webapp.signInFile != null
           || (
-            (w.public_url or "") == ""
-            && builtins.elem (w.host or "127.0.0.1") [
+            (webappRendered.public_url or "") == ""
+            && builtins.elem (webappRendered.host or "127.0.0.1") [
               "127.0.0.1"
               "::1"
               "localhost"
@@ -704,9 +703,7 @@ in
         ExecStartPre = render;
         ExecStart = "${package}/bin/hermes gateway run";
         LoadCredential = lib.flatten credentials;
-        EnvironmentFile = lib.optional (
-          cfg.webapp.enable && cfg.webapp.signInFile != null
-        ) cfg.webapp.signInFile;
+        EnvironmentFile = lib.optional (webappOn && cfg.webapp.signInFile != null) cfg.webapp.signInFile;
         Restart = "always";
         RestartSec = 5;
         UMask = "0077";
