@@ -108,6 +108,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y incus
           sudo incus admin init --auto
+          # No IPv6, as on the rayos bridge. With it, a router advert that lands while converge
+          # removes openresolv leaves Alpine with only an IPv6 DNS server, which refuses it.
+          sudo incus network set incusbr0 ipv6.address none
           sudo iptables -P FORWARD ACCEPT
 
       - name: Converge ${{ matrix.kind }}
@@ -166,6 +169,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y incus
           sudo incus admin init --auto
+          # No IPv6, as on the rayos bridge. With it, a router advert that lands while converge
+          # removes openresolv leaves Alpine with only an IPv6 DNS server, which refuses it.
+          sudo incus network set incusbr0 ipv6.address none
           sudo iptables -P FORWARD ACCEPT
 
       - name: Converge the features

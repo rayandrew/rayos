@@ -16,6 +16,9 @@ d=/var/lib/ray-box
 
 fail() {
   echo "FAIL $kind: $*" >&2
+  # A failed download is most often the network, so show what the box sees.
+  gsh 'cat /etc/resolv.conf; ip addr show eth0; ip route; ip -6 route
+    for t in A AAAA; do nslookup -type=$t dl-cdn.alpinelinux.org; done' >&2 || true
   exit 1
 }
 step() {
