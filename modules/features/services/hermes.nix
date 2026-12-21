@@ -672,7 +672,11 @@ in
     }
     // lib.optionalAttrs cfg.login.enable {
       shell = pkgs.bashInteractive;
-      packages = [ loginHermes ];
+      # Desktop runs its install check with the remote's python3 before it attaches.
+      packages = [
+        loginHermes
+        pkgs.python3
+      ];
     };
     users.groups.${cfg.group} = { };
 
