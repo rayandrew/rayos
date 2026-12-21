@@ -165,6 +165,8 @@
               probe = json.loads(machine.succeed("su - hermes -c 'hermes gateway tickets --probe --json'"))
               print("tickets probe:", probe)
               assert probe.get("protocol") == 1, probe
+              # Desktop's install check runs `python3 -` in a shell that is not a login shell.
+              machine.succeed("su hermes -s /bin/sh -c 'PATH=/etc/profiles/per-user/hermes/bin python3 -c pass'")
               # Nix owns the config, so the login's CLI must refuse to change it.
               out = machine.succeed("su - hermes -c 'hermes config set model.default other' 2>&1")
               assert "managed by nixos" in out, out
