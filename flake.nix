@@ -25,7 +25,7 @@
     sops-nix.inputs.nixpkgs.follows = "nixpkgs";
     treefmt-nix.url = "github:numtide/treefmt-nix";
     treefmt-nix.inputs.nixpkgs.follows = "nixpkgs";
-    hermes-agent.url = "github:NousResearch/hermes-agent/v1.0.6";
+    hermes-agent.url = "github:NousResearch/hermes-agent/v1.0.8";
     # No nixpkgs follow: Hermes patches the patchelf of its own locked nixpkgs, which neither of ours has.
     hermes-agent.inputs.flake-parts.follows = "flake-parts";
     hermes-agent.inputs.home-manager.follows = "home-manager";

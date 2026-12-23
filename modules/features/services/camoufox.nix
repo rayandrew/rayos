@@ -284,6 +284,8 @@ in
         // {
           ExecStartPre = ensureKey;
           ExecStart = startServer;
+          # The server exits with 0 after an idle hour, and nothing else starts it again.
+          Restart = "always";
         };
     };
 
