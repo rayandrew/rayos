@@ -176,6 +176,12 @@
             packages = [ "jq" ];
           };
         } { } "`os` replaces"
+        + refused "the old T3 channel with os" {
+          x = {
+            os.debian = { };
+            t3.channel = "nightly";
+          };
+        } { } "`os` replaces"
         + refused "a source with no key" {
           x.os.debian.sources.s = {
             uri = "https://example.org";

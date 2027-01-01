@@ -61,7 +61,12 @@ bx sh "$d/bundle/converge.sh" "$d/bundle" full || fail "converge failed"
 
 bx docker run --rm hello-world >/dev/null || fail "docker cannot run a container"
 bx id -nG "$u" | grep -qw docker || fail "$u is not in the docker group"
-bx systemctl is-active --quiet t3 || fail "the t3 service does not run"
+as_user 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active --quiet t3code' || fail "the t3 service does not run"
+bx sh -c '[ ! -e /etc/systemd/system/t3.service ]' || fail "the old t3 unit is still there"
+as_user 't3 --version' | grep -q -- -nightly. || fail "t3 is not on the nightly channel"
+# The T3 app offers an update only for a server with this mark.
+bx curl -fsS http://127.0.0.1:3773/.well-known/t3/environment | jq -e '.capabilities.serverSelfUpdate == "boot-service"' >/dev/null ||
+  fail "the T3 app cannot update this server"
 as_user 'command -v claude' >/dev/null || fail "claude is not on the login PATH"
 as_user 'command -v codex' >/dev/null || fail "codex is not on the login PATH"
 as_user 'command -v git && command -v node' >/dev/null || fail "the dev tools are missing"

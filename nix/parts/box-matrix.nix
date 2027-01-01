@@ -75,7 +75,10 @@
         os.debian.features = {
           devTools = true;
           docker = true;
-          t3.enable = true;
+          t3 = {
+            enable = true;
+            channel = "nightly";
+          };
           codingAgents = [
             "claude"
             "codex"

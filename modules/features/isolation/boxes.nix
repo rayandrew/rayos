@@ -45,6 +45,7 @@ let
     t3 = {
       enable = box.t3.enable != false;
       port = ifSet box.t3.port 3773;
+      channel = ifSet box.t3.channel "stable";
     };
     packages = ifSet box.packages [ ];
     extraSetup = ifSet box.extraSetup "";
@@ -160,6 +161,7 @@ let
             export RAY_BOX_DOCKER=${bit f.docker}
             export RAY_BOX_T3=${bit f.t3.enable}
             export RAY_BOX_T3_PORT=${toString f.t3.port}
+            export RAY_BOX_T3_CHANNEL=${f.t3.channel}
             export RAY_BOX_DEV_TOOLS=${bit f.devTools}
             export RAY_BOX_CONVERGE=1
             ${builtins.readFile ./_box-prelude.sh}
@@ -455,6 +457,7 @@ let
       export RAY_BOX_DOCKER=${bit o.docker}
       export RAY_BOX_T3=${bit o.t3.enable}
       export RAY_BOX_T3_PORT=${toString o.t3.port}
+      export RAY_BOX_T3_CHANNEL=${o.t3.channel}
       export RAY_BOX_DEV_TOOLS=1
       export RAY_BOX_CONVERGE=0
       ${builtins.readFile ./_box-prelude.sh}
@@ -835,6 +838,7 @@ let
         t3 = {
           enable = oldOption lib.types.bool "The T3 Code server in the box. Default on.";
           port = oldOption lib.types.port "The T3 port, the one port the host may open in the box. Default 3773.";
+          channel = oldOption guestTypes.t3Channel "${guestTypes.t3ChannelText} Default stable.";
         };
         packageManager = oldOption (lib.types.enum [
           "apt"
@@ -1178,6 +1182,7 @@ in
                   && box.docker.enable == null
                   && box.t3.enable == null
                   && box.t3.port == null
+                  && box.t3.channel == null
                 );
               message = "${at}: `os` replaces image, user, packages, packageManager, setup, setupFile, extraSetup, userInstalls, docker and t3. Set them under os.${toString kind} instead.";
             }
@@ -1259,6 +1264,7 @@ in
                 || box.docker.enable != null
                 || box.t3.enable != null
                 || box.t3.port != null
+                || box.t3.channel != null
               )
             )
             "ray.isolation.boxes.${name} uses the old box options. They keep working, but os.<kind> replaces them."
