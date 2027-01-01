@@ -12,6 +12,12 @@ let
       description = "absolute path outside the Nix store";
     };
 
+  t3Channel = types.enum [
+    "stable"
+    "nightly"
+  ];
+  t3ChannelText = "The T3 releases that the box follows. The T3 app updates the box inside this channel.";
+
   package = types.coercedTo types.str (name: { inherit name; }) (
     types.submodule {
       options = {
@@ -317,6 +323,11 @@ let
                 type = types.port;
                 default = 3773;
               };
+              channel = mkOption {
+                type = t3Channel;
+                default = "stable";
+                description = t3ChannelText;
+              };
             };
             codingAgents = mkOption {
               type = types.listOf (
@@ -378,7 +389,12 @@ let
   };
 in
 {
-  inherit kinds runtimePath;
+  inherit
+    kinds
+    runtimePath
+    t3Channel
+    t3ChannelText
+    ;
   os = types.attrTag (
     lib.mapAttrs (kind: _: mkOption { type = guest kind; }) kinds
     // {

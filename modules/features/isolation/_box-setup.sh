@@ -12,7 +12,8 @@ done
 
 case $RAY_BOX_PACKAGE_MANAGER in
   apt)
-    base=(ca-certificates curl sudo)
+    # libpam-systemd starts the user manager that runs T3.
+    base=(ca-certificates curl sudo libpam-systemd)
     dev=(gnupg git openssh-client jq ripgrep unzip
       build-essential python3 python3-venv nodejs npm chromium xvfb x11vnc)
     docker=(docker.io docker-cli)
@@ -101,28 +102,80 @@ if [ "$RAY_BOX_DOCKER" = 1 ]; then
 fi
 
 if [ "$RAY_BOX_T3" = 1 ]; then
-  home=$(getent passwd "$user" | cut -d: -f6)
-  if ! ls "$home"/.t3/runtime/versions/*/t3 >/dev/null 2>&1; then
-    runuser -l "$user" -c 'set -o pipefail; curl -fsSL https://t3.codes/install.sh | sh'
+  t3_setup=$(mktemp)
+  cat >"$t3_setup" <<'EOF'
+set -euo pipefail
+step=$1 channel=$2 port=$3
+home=$HOME/.t3
+# An update from the app moves the service but not the t3 command, so ask the service first.
+find_t3() {
+  local active
+  active=$(sed -n 's/.*"activeVersion": *"\([^"]*\)".*/\1/p' "$home/runtime/service-state.json" 2>/dev/null | head -n 1) || true
+  t3=$home/runtime/versions/$active/t3
+  [ -n "$active" ] && [ -x "$t3" ] || t3=$HOME/.local/bin/t3
+}
+find_t3
+
+if [ "$step" = prepare ]; then
+  if [ ! -x "$t3" ]; then
+    curl -fsSL https://t3.codes/install.sh | T3CODE_CHANNEL=$channel sh
   fi
-  cat >/etc/systemd/system/t3.service <<EOF
-[Unit]
-Description=T3 Code server
-After=network-online.target tailscaled.service
-Wants=network-online.target
+  case $("$t3" --version) in
+    *-nightly.*) now=nightly ;;
+    *-preview.*) now=preview ;;
+    *) now=stable ;;
+  esac
+  [ "$now" != "$channel" ] || exit 0
+  out=$("$t3" update --channel "$channel" --yes 2>&1) && exit 0
+  printf '%s\n' "$out" >&2
+  # An older T3 cannot read a newer database, so stay until the channel catches up.
+  case $out in
+    *"is older than the installed"*) echo "ray-box: T3 stays on $now, because the newest $channel is older. Later, run in the box: ~/.local/bin/t3 update --channel $channel --yes" >&2 ;;
+    *) exit 1 ;;
+  esac
+  exit 0
+fi
 
-[Service]
-User=$user
-WorkingDirectory=$home
-Environment=PATH=$home/.local/bin:/usr/local/bin:/usr/bin:/bin
-Environment=T3CODE_TELEMETRY_ENABLED=false T3CODE_OTEL_SDK_DISABLED=true
-ExecStart=/bin/sh -c 'exec "\$(ls -d $home/.t3/runtime/versions/*/t3 | sort -V | tail -1)" serve --host 0.0.0.0 --port $RAY_BOX_T3_PORT --no-browser'
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
+env=$home/service.env
+keys='T3CODE_HOST|T3CODE_PORT|T3CODE_TELEMETRY_ENABLED|T3CODE_OTEL_SDK_DISABLED'
+mkdir -p "$home"
+touch "$env"
+new=$(
+  grep -vE "^($keys)=" "$env" || true
+  printf '%s\n' T3CODE_HOST=0.0.0.0 "T3CODE_PORT=$port" \
+    T3CODE_TELEMETRY_ENABLED=false T3CODE_OTEL_SDK_DISABLED=true
+)
+restart=0
+if [ "$new" != "$(cat "$env")" ]; then
+  tmp=$(mktemp "$env.XXXXXX")
+  printf '%s\n' "$new" >"$tmp"
+  mv "$tmp" "$env"
+  restart=1
+fi
+"$t3" service install
+if [ "$restart" = 1 ]; then
+  "$t3" service restart
+fi
+for _ in $(seq 60); do
+  curl -fsS -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null && exit 0
+  sleep 1
+done
+echo "ray-box: T3 does not answer on port $port" >&2
+exit 1
 EOF
-  systemctl daemon-reload
-  systemctl enable t3
-  systemctl restart t3
+  chmod 0644 "$t3_setup"
+  t3_step() { runuser -l "$user" -c "bash $t3_setup $1 $RAY_BOX_T3_CHANNEL $RAY_BOX_T3_PORT"; }
+  # T3 runs as a user service with no login session. The mark is on the root disk, so a rebuild loses it.
+  loginctl enable-linger "$user"
+  # Linger starts the user manager in the background, and T3 does not wait for it.
+  systemctl start "user@$(id -u "$user").service"
+  t3_step prepare
+  # Older rayos ran T3 in this unit, which the T3 app cannot update.
+  if [ -e /etc/systemd/system/t3.service ]; then
+    systemctl disable --now t3.service
+    rm /etc/systemd/system/t3.service
+    systemctl daemon-reload
+  fi
+  t3_step start
+  rm -f "$t3_setup"
 fi
